@@ -1,11 +1,10 @@
 const byId=id=>document.getElementById(id);
-let state,busy=false,first=true,polling=false;
+let state,busy=false,polling=false;
 function show(message) {byId('notice').textContent=message;byId('notice').hidden=!message;}
 function draw(s) {
   state=s;const room=s.room;
   byId('phase').textContent=s.phase;
   byId('lobby').hidden=Boolean(room);byId('room').hidden=!room;
-  if(first){byId('nick').value=s.name;first=false;}
   if(room){
     byId('roomName').textContent=room.name;
     byId('address').textContent='本机虚拟 IP　'+(s.ip||'等待分配');
@@ -38,8 +37,8 @@ async function act(action,...args){
   catch(e){show(e.message.replace(/^Error invoking remote method .*?Error: /,''));state=await window.rooms.state();}
   finally{busy=false;if(state)draw(state);}
 }
-byId('create').onclick=()=>act('create',byId('nick').value,byId('title').value);
-byId('join').onclick=()=>act('join',byId('nick').value,byId('code').value);
+byId('create').onclick=()=>act('create',byId('title').value);
+byId('join').onclick=()=>act('join',byId('code').value);
 for(const id of ['copy','steam','diagnostics'])byId(id).onclick=()=>act(id);
 byId('reconnect').onclick=async()=>{if(!state.running||await confirmAction('重新连接可能中断当前对局，继续吗？'))await act('reconnect');};
 byId('leave').onclick=async()=>{if(await confirmAction('退出将断开本机房间网络，继续吗？'))await act('leave');};

@@ -1,7 +1,7 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'"><title>Civ6 LAN</title><link rel="stylesheet" href="../ui/style.css"></head>
 <body><main><header><div class="brand">VI<span>CIV6 LAN</span></div></header>
 <section class="intro"><h1>文明 VI 局域网联机</h1><p id="phase" role="status">正在读取房间…</p></section><div id="notice" role="alert" hidden></div>
-<section id="lobby" hidden><label for="nick">玩家昵称</label><input id="nick" maxlength="24" autocomplete="off"><div class="grid">
+<section id="lobby" hidden><div class="grid">
 <article class="panel"><h2>创建房间</h2><label for="title">房间名称</label><input id="title" maxlength="24" placeholder="文明 VI"><button id="create" class="primary wide">创建房间</button></article>
 <article class="panel"><h2>加入房间</h2><label for="code">房间邀请码</label><input id="code" placeholder="C6E1.…" autocomplete="off" spellcheck="false"><button id="join" class="wide">加入房间</button></article></div></section>
 <section id="room" class="panel" hidden><div class="room-top"><h2 id="roomName"></h2><button id="leave" class="danger">退出房间</button></div><div class="actions"><button id="copy">复制邀请码</button><button id="reconnect">重新连接</button></div>
