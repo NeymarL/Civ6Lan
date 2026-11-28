@@ -99,4 +99,19 @@ async function readState(session) {
   const stats=process.platform==='darwin'?await fs.readFile('/private/var/run/civ6-'+session.instance+'/stats.json','utf8').then(JSON.parse).catch(()=>null):null;
   return {ip:String(node.ipv4_addr||'').split('/')[0],self:String(node.peer_id),peers,stats};
 }
-module.exports={launch,readState,digest,macSupervisor,windowsSupervisor};
+async function readDiagnostics(session) {
+  if (!session || session.ended) return null;
+  const cli=path.join(session.source,process.platform==='win32'?'easytier-cli.exe':'easytier-cli');
+  async function query(args, json=true) {
+    try {
+      const {stdout}=await run(cli,['-p','127.0.0.1:'+session.rpc,'--no-trunc',...(json?['-o','json']:[]),...args],{timeout:3000,maxBuffer:1024*1024,windowsHide:true});
+      return json ? JSON.parse(stdout) : stdout.trim();
+    } catch (e) { return {error:e.message}; }
+  }
+  const [node,peers,routes,connectors]=await Promise.all([
+    query(['node','info']),query(['peer','list']),query(['route','list']),query(['connector'],false)
+  ]);
+  const macStats=process.platform==='darwin'?await fs.readFile('/private/var/run/civ6-'+session.instance+'/stats.json','utf8').then(JSON.parse).catch(e=>({error:e.message})):null;
+  return {node,peers,routes,connectors,macStats};
+}
+module.exports={launch,readState,readDiagnostics,digest,macSupervisor,windowsSupervisor};

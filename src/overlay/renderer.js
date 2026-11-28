@@ -13,8 +13,10 @@ function draw(s) {
     byId('personal').textContent=(room.personal?'关闭':'开启')+'个人增强连接';
     byId('all').textContent=(room.all?'关闭':'开启')+'全员增强连接';
     byId('all').hidden=!room.host;
-    byId('discovery').textContent=s.stats?'找房广播 · 监听接口 '+s.stats.taps+' · 已捕获 '+s.stats.captured+' · 已转发 '+s.stats.forwarded+' · 失败 '+s.stats.failed
+    byId('discovery').textContent=s.stats?'找房广播 · 监听接口 '+s.stats.taps+' · 已捕获 '+s.stats.captured+' · 已转发 '+s.stats.forwarded+' · 失败 '+s.stats.failed+(s.stats.failed && s.stats.last_errno?'（错误 '+s.stats.last_errno+(s.stats.last_error?': '+s.stats.last_error:'')+'）':'')
       :s.ip?'游戏发现使用房间虚拟网卡，请在游戏内刷新列表。':'正在等待房间虚拟网卡';
+    const lastMeasured=Math.max(0,...s.peers.map(p=>p.quality?.measuredAt||0));
+    byId('measuredAt').textContent=lastMeasured?'上次测量 '+new Date(lastMeasured).toTimeString().slice(0,8):'';
     byId('peers').replaceChildren(...s.peers.map(peer=>{
       const tr=document.createElement('tr');
       const q=peer.quality;
@@ -27,6 +29,7 @@ function draw(s) {
   }
   for(const button of document.querySelectorAll('main > section button'))button.disabled=busy;
   byId('personal').disabled=busy||Boolean(room?.all);
+  byId('measure').disabled=busy||!s.ip||!s.peers.some(p=>!p.self);
 }
 function confirmAction(message) {
   const dialog=byId('confirm');byId('question').textContent=message;dialog.returnValue='cancel';
@@ -41,7 +44,7 @@ async function act(action,...args){
 }
 byId('create').onclick=()=>act('create',byId('title').value);
 byId('join').onclick=()=>act('join',byId('code').value);
-for(const id of ['copy','steam','diagnostics'])byId(id).onclick=()=>act(id);
+for(const id of ['copy','measure','steam','diagnostics'])byId(id).onclick=()=>act(id);
 byId('reconnect').onclick=async()=>{if(!state.running||await confirmAction('重新连接可能中断当前对局，继续吗？'))await act('reconnect');};
 byId('leave').onclick=async()=>{if(await confirmAction('退出将断开本机房间网络，继续吗？'))await act('leave');};
 for(const scope of ['all','personal'])byId(scope).onclick=async()=>{

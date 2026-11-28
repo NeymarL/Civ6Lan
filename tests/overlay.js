@@ -19,6 +19,8 @@ async function test(){
   const c=new Controller({policy:{close(){},sync:async r=>verifyPolicy(r,policyPayload)},save:async m=>{saved=m;},interfaces,readState:async()=>sample,launch:async()=>{
     starts++;return {done:Promise.resolve(),stop:async()=>{stops++;}};
   }});
+  let probes=0;
+  c.quality.probe=async()=>({sent:2,replies:2,latency:35+(++probes),times:[35,35+probes]});
   assert.equal(c.viewState().invitation,'');
   await c.enter(host,'房主');
   assert.equal(c.viewState().invitation,invite(host));
@@ -33,6 +35,10 @@ async function test(){
   assert.equal(joinRoom(c.viewState().invitation).all,true);
   assert.equal(starts,2);assert.equal(stops,1);assert.equal(saved.room.all,true);
   assert.equal(c.snapshot().peers[0].path,'中继转发');
+  const beforeProbes=probes;
+  await c.measure();
+  assert.equal(probes,beforeProbes+1);
+  assert.ok(c.snapshot().peers[0].quality.measuredAt>0);
   assert.ok(!JSON.stringify(c.snapshot()).includes(guest.secret));
   policyPayload=label;await c.tick();assert.equal(saved.room.all,true);
   await c.leave();assert.equal(stops,2);assert.equal(saved.room,null);assert.equal(c.viewState().invitation,'');

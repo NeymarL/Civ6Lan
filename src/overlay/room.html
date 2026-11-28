@@ -6,7 +6,7 @@
 <article class="panel"><h2>加入房间</h2><label for="code">房间邀请码</label><input id="code" placeholder="C6E1.…" autocomplete="off" spellcheck="false"><button id="join" class="wide">加入房间</button></article></div></section>
 <section id="room" class="panel" hidden><div class="room-top"><h2 id="roomName"></h2><div class="actions"><button id="reconnect">重新连接</button><button id="leave" class="danger">退出房间</button></div></div>
 <div class="invite"><div><strong>房间邀请码</strong><br><code id="roomInvite"></code></div><button id="copy">复制邀请码</button></div>
-<p id="address"></p><h3>房间成员</h3><table><thead><tr><th>玩家</th><th>虚拟 IP</th><th>连接路径</th><th>延迟</th><th>抖动</th><th>丢包率</th></tr></thead><tbody id="peers"></tbody></table>
+<p id="address"></p><div class="room-links-header"><h3>房间成员</h3><div class="actions"><span id="measuredAt"></span><button id="measure" class="quiet">刷新延迟</button></div></div><table><thead><tr><th>玩家</th><th>虚拟 IP</th><th>连接路径</th><th>延迟</th><th>抖动</th><th>丢包率</th></tr></thead><tbody id="peers"></tbody></table>
 <p id="discovery"></p><div class="actions"><button id="personal"></button><button id="all" hidden></button></div></section>
 <section class="panel guide"><h3>游戏内开局</h3><ol><li>所有玩家加入同一个房间，等待成员列表出现队友。</li><li>房主在文明 VI 打开「多人游戏 → 局域网」并创建游戏。</li><li>其他玩家在游戏内刷新列表，选择房主并加入。</li></ol><div class="actions"><button id="steam">启动文明 VI</button><button id="diagnostics" class="quiet">导出诊断</button></div></section>
 <dialog id="confirm"><p id="question"></p><form method="dialog" class="actions"><button value="cancel" autofocus>取消</button><button value="ok" class="primary">确认</button></form></dialog>

@@ -62,7 +62,12 @@ class Controller {
     await this.persist({...this.model,room:next});
     await this.connect();
   }
-  async tick() {
+  async measure() {
+    if(!this.session || !this.model.room) throw new Error('请先进入房间');
+    await this.tick({forceQuality:true});
+    this.note('已手动刷新延迟');
+  }
+  async tick({forceQuality=false}={}) {
     const s=this.session, room=this.model.room;
     if(!s || !room)return;
     if(s.ended){this.session=null;this.reset('组网进程已退出，可重新连接');this.note(this.state.phase);return;}
@@ -89,7 +94,8 @@ class Controller {
       await this.persist({...this.model,room:{...room,revision:policy.revision,all:policy.all}});
       if(changed){this.note('收到房主更新的全员增强连接设置');await this.connect();return;}
     }
-    this.quality.update(ip,peers);
+    const qualityUpdate=this.quality.update(ip,peers,Date.now(),forceQuality);
+    if(forceQuality) await qualityUpdate;
     const entry=sample.peers.some(p=>String(p.id)!==sample.self);
     const phase=!ip?'正在配置虚拟网卡':peers.some(p=>!p.self)?'已连接房间成员':entry?'已接入节点，等待房间成员':'网卡已就绪，正在连接节点';
     this.state={phase,ip,entry,peers,stats:sample.stats};this.note(phase);

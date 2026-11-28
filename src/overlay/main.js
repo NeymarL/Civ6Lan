@@ -4,7 +4,7 @@ const os=require('node:os');
 const fs=require('node:fs/promises');
 const {pathToFileURL}=require('node:url');
 const {createRoom,joinRoom,invite,subnet,collision}=require('./room');
-const {launch,readState,digest}=require('./launcher');
+const {launch,readState,readDiagnostics,digest}=require('./launcher');
 const {Controller}=require('./controller');
 const {nickname}=require('../room-profiles');
 const page=path.join(__dirname,'room.html');
@@ -71,6 +71,7 @@ else app.whenReady().then(async()=>{
     },
     reconnect:async()=>{if(controller.model.room)await controller.connect();},
     leave:()=>controller.leave(),
+    measure:()=>controller.measure(),
     mode:(scope,value)=>controller.mode(scope,value),
     copy:()=>{
       const code=controller.invitation;
@@ -79,8 +80,9 @@ else app.whenReady().then(async()=>{
     },
     steam:()=>shell.openExternal('steam://rungameid/289070'),
     diagnostics:async()=>{
+      const coreDiagnostics=await readDiagnostics(controller.session);
       const result=await dialog.showSaveDialog(win,{defaultPath:'civ6-room-diagnostics.json',filters:[{name:'JSON',extensions:['json']}]});
-      if(!result.canceled) await fs.writeFile(result.filePath,JSON.stringify({platform:process.platform,core:'2.6.4',state:controller.snapshot(),history:controller.history},null,2));
+      if(!result.canceled) await fs.writeFile(result.filePath,JSON.stringify({time:new Date().toISOString(),platform:process.platform,appVersion:app.getVersion(),core:'2.6.4',state:controller.snapshot(),coreDiagnostics,history:controller.history},null,2));
     }
   };
   let busy=false;
