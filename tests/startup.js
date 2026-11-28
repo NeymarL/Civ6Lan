@@ -49,6 +49,20 @@ async function test() {
   assert.equal((await disconnectedRelay.startup.check()).phase,'relay-disconnected');
   assert.deepEqual(disconnectedRelay.calls,[]);
 
+  const windows=fixture({status:{version:expected,online:true}});
+  let managed=false;
+  windows.startup.dependencies.needsNode=()=>!managed;
+  windows.startup.dependencies.start=async()=>{windows.calls.push('foreground');managed=true;};
+  assert.equal((await windows.startup.check()).phase,'connecting');
+  windows.setStatus({version:expected,online:false});
+  assert.equal((await windows.startup.check()).phase,'connecting');
+  windows.startup.startedAt=Date.now()-31000;
+  assert.match((await windows.startup.check()).message,/节点上线已超过 30 秒/);
+  assert.equal((await windows.startup.check(true)).phase,'connecting');
+  windows.setStatus({version:expected,online:true});
+  assert.equal((await windows.startup.check()).phase,'nickname');
+  assert.deepEqual(windows.calls,['foreground']);
+
   const reboot=fixture({version:expected});
   reboot.setInstallation({phase:'waiting',reboot:true});
   assert.equal((await reboot.startup.check()).phase,'installing');

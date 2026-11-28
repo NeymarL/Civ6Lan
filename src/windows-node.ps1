@@ -35,6 +35,8 @@ $client = New-Object Net.Sockets.TcpClient
 $restore = $false
 $node = $null
 $binary = $null
+$gate = $null
+$hasGate = $false
 $stage = 'handshake'
 function Stop-OwnedNode {
   if ($node -and !$node.HasExited) {
@@ -80,6 +82,10 @@ public static class Civ6Console {
 }
 '@
   $stage = 'handover'
+  $gate = New-Object Threading.Mutex($false,'Global\Civ6LanZeroTierForeground')
+  try { $hasGate = $gate.WaitOne(15000) }
+  catch [Threading.AbandonedMutexException] { $hasGate = $true }
+  if (!$hasGate) { throw 'in-use' }
   $service = Get-Service -Name ZeroTierOneService
   if ($service.Status -eq 'StartPending') { $service.WaitForStatus('Running',[TimeSpan]::FromSeconds(15)) }
   if ($service.Status -eq 'StopPending') { $service.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(15)) }
@@ -129,12 +135,18 @@ public static class Civ6Console {
     $node = $null
   }
 } catch {
-  if ($writer) { try { $writer.WriteLine("FAILED $stage") } catch {} }
+  $reason = "FAILED $stage"
+  if ($node -and $node.HasExited) { $reason += " $($node.ExitCode)" }
+  if ($writer) { try { $writer.WriteLine($reason) } catch {} }
 } finally {
   try { Stop-OwnedNode }
   finally {
     if ($binary) { $binary.Dispose() }
     try { if ($restore) { Start-Service -Name ZeroTierOneService } }
-    finally { $client.Close() }
+    finally {
+      if ($hasGate) { $gate.ReleaseMutex() }
+      if ($gate) { $gate.Dispose() }
+      $client.Close()
+    }
   }
 }

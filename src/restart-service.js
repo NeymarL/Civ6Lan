@@ -15,15 +15,12 @@ function elevatedWindowsCommand(script, env = process.env) {
   return {file, args: ['-NoProfile', '-NonInteractive', '-Command', elevate]};
 }
 
-function restartCommand(platform = process.platform, env = process.env) {
+function restartCommand(platform = process.platform) {
   if (platform === 'darwin') {
     return {
       file: '/usr/bin/osascript',
       args: ['-e', 'do shell script "/bin/launchctl kickstart -k system/com.zerotier.one" with administrator privileges']
     };
-  }
-  if (platform === 'win32') {
-    return elevatedWindowsCommand("try { Restart-Service -Name ZeroTierOneService -ErrorAction Stop; exit 0 } catch { exit 1 }", env);
   }
   throw new Error('当前系统不支持在 App 内重启 ZeroTier。');
 }
@@ -36,11 +33,6 @@ async function startService(platform = process.platform) {
     if (/^\s*pid = \d+/m.test(print?.stdout || '')) return;
     const launch = `/bin/launchctl print ${job} >/dev/null 2>&1 || /bin/launchctl bootstrap system /Library/LaunchDaemons/com.zerotier.one.plist; /bin/launchctl kickstart ${job}`;
     command = {file:'/usr/bin/osascript',args:['-e',`do shell script "${launch}" with administrator privileges`]};
-  } else if (platform==='win32') {
-    command = elevatedWindowsCommand("try { Start-Service -Name ZeroTierOneService -ErrorAction Stop; exit 0 } catch { exit 1 }");
-    const {stdout} = await exec(command.file, ['-NoProfile','-NonInteractive','-Command',
-      '(Get-Service -Name ZeroTierOneService -ErrorAction Stop).Status.ToString()'], {timeout:5000,windowsHide:true}).catch(()=>({stdout:''}));
-    if (['Running','StartPending'].includes(stdout.trim())) return;
   } else {
     throw new Error('当前系统不支持启动 ZeroTier。');
   }

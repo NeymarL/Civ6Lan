@@ -12,9 +12,10 @@ $service = Get-CimInstance Win32_Service -Filter "Name='ZeroTierOneService'" -Er
 if (!$service) { @{installed=$false} | ConvertTo-Json -Compress; exit }
 $tcp = $null
 $defaultRelay = $null
-if ($service.ProcessId) {
+$nodeId = if ($managedPid) { $managedPid } else { $service.ProcessId }
+if ($nodeId) {
   try {
-    $connections = @(Get-NetTCPConnection -OwningProcess $service.ProcessId -ErrorAction Stop)
+    $connections = @(Get-NetTCPConnection -OwningProcess $nodeId -ErrorAction Stop)
     $tcp = @($connections | Where-Object {$_.State -ne 'Listen' -and $_.RemoteAddress -notmatch '^(127\.|::1$|::ffff:127\.)'} |
       Group-Object State | ForEach-Object { @{state=$_.Name;count=$_.Count} })
     $defaultRelay = @($connections | Where-Object {$_.RemoteAddress -in @('204.80.128.1','::ffff:204.80.128.1') -and $_.RemotePort -eq 443} |
@@ -23,7 +24,7 @@ if ($service.ProcessId) {
     if ($_.CategoryInfo.Category -eq 'ObjectNotFound') { $tcp = @(); $defaultRelay = @() }
   }
 }
-@{installed=$true;state=$service.State;processId=$service.ProcessId;exitCode=$service.ExitCode;
+@{installed=$true;managedProcessId=$managedPid;state=$service.State;processId=$service.ProcessId;exitCode=$service.ExitCode;
   serviceExitCode=$service.ServiceSpecificExitCode;nonLoopbackTcpStates=$tcp;
   defaultRelayTcpStates=$defaultRelay} | ConvertTo-Json -Compress -Depth 4
 `;
@@ -97,10 +98,12 @@ async function readConnection(api, room) {
 }
 
 class ConnectionDiagnostics {
-  constructor(api, getRoom, inspectWindows=()=>windowsQuery(WINDOWS_SERVICE_QUERY)) {
+  constructor(api, getRoom, inspectWindows, getManagedPid=()=>undefined) {
     this.api=api;
     this.getRoom=getRoom;
-    this.inspectWindows=inspectWindows;
+    this.getManagedPid=getManagedPid;
+    this.inspectWindows=inspectWindows || (pid=>windowsQuery(`$managedPid=${Number.isSafeInteger(pid) ? pid : '0'}
+`+WINDOWS_SERVICE_QUERY));
     this.history=[];
   }
   start() {
@@ -126,10 +129,11 @@ class ConnectionDiagnostics {
   async capture() {
     const reading=await readConnection(this.api,this.getRoom());
     this.record(reading);
-    const state=JSON.stringify([reading.zeroTier,reading.apiError,reading.room?.status,reading.hostPeer?.known]);
+    const pid=this.getManagedPid();
+    const state=JSON.stringify([pid,reading.zeroTier,reading.apiError,reading.room?.status,reading.hostPeer?.known]);
     if (this.lastState!==state) {
       this.lastState=state;
-      reading.windowsService=await this.inspectWindows();
+      reading.windowsService=await this.inspectWindows(pid);
     }
     return reading;
   }

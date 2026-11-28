@@ -89,8 +89,9 @@ class WindowsNode {
       this.endpoint=session.previous;
       session.pending.reject(new Error(messages[line.slice(6)]));
     } else {
-      const stage=/^FAILED (binary|handover|launch|api|running)$/.exec(line)?.[1];
-      this.fail(session,messages[stage] || 'Windows 节点控制连接异常。');
+      const failure=/^FAILED (binary|handover|launch|api|running)(?: (-?\d{1,10}))?$/.exec(line);
+      const message=messages[failure?.[1]] || 'Windows 节点控制连接异常。';
+      this.fail(session,message+(failure?.[2] ? ' 进程退出码 '+failure[2]+'。' : ''));
       return;
     }
     session.previous=undefined;

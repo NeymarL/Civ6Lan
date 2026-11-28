@@ -5,7 +5,8 @@ const {nickname, savedNickname, gameIPv4, sameSubnet} = require('./room-profiles
 const {probeRoomPeer} = require('./room-probe');
 const {needsMacHostingRepair} = require('./service-config');
 const {ZEROTIER_VERSION} = require('./installer');
-const {relayState} = require('./enhanced-connection');
+const {setTimeout:delay} = require('node:timers/promises');
+const {relayState,isServiceReachable} = require('./enhanced-connection');
 
 // The ZeroTier control API is loopback-only. A global HTTP proxy must never
 // receive local API requests or their authentication token.
@@ -78,6 +79,8 @@ function request(token, method, path, body, port=9993) {
     const req = http.request({hostname:'127.0.0.1', port, path, method, agent:loopbackAgent,
       headers:{'X-ZT1-Auth':token, 'Content-Type':'application/json'}}, res => {
       let raw = '';
+      res.once('aborted',()=>reject(Object.assign(new Error('ZeroTier 在响应完成前断开了连接。'),{code:'ECONNRESET'})));
+      res.once('error',reject);
       res.on('data', chunk => { raw += chunk; if (raw.length > 4e6) req.destroy(new Error('服务响应过大。')); });
       res.on('end', () => {
         if (method === 'DELETE' && res.statusCode === 404) return resolve({});
@@ -93,7 +96,7 @@ function request(token, method, path, body, port=9993) {
     req.setTimeout(6000, () => req.destroy(Object.assign(new Error('本机 ZeroTier 服务响应超时。'),{code:'ETIMEDOUT'})));
     req.on('error', error => {
       if(error.code === 'ECONNREFUSED') {
-        const hint = process.platform === 'win32' ? '请到任务管理器 → 服务，确认 ZeroTierOneService 正在运行。' : '请确认 ZeroTier 服务正在运行。';
+        const hint = process.platform === 'win32' ? '请在 App 中重启 ZeroTier。' : '请确认 ZeroTier 服务正在运行。';
         reject(Object.assign(new Error(`无法连接本机 ZeroTier 服务（端口 ${port}）。${hint}`),{code:error.code}));
       } else if (error.code==='ECONNRESET') {
         reject(Object.assign(new Error('本机 ZeroTier 服务中断了连接，请等服务恢复后再试。'), {code:error.code}));
@@ -102,9 +105,23 @@ function request(token, method, path, body, port=9993) {
     req.end(data);
   });
 }
+async function retryLocal(operation) {
+  const deadline=Date.now()+30000;
+  for (;;) {
+    try { return await operation(); }
+    catch (error) {
+      const transient=['EAGAIN','ECONNRESET','ECONNREFUSED','ETIMEDOUT'].includes(error.code)
+        || [502,503,504].includes(error.statusCode);
+      if (!transient || Date.now()+1000>deadline) throw error;
+      await delay(1000);
+    }
+  }
+}
+
 class Network {
-  constructor(api, persist, saved = {}) {
+  constructor(api, persist, saved = {}, managedWindows=process.platform==='win32') {
     this.api = api;
+    this.managedWindows=managedWindows;
     this.persist = persist;
     this.room = saved.room || null;
     this.nickname = savedNickname(saved.nickname);
@@ -131,6 +148,31 @@ class Network {
     }
     return status;
   }
+  async waitForNode() {
+    if (!this.managedWindows) return this.connectionStatus();
+    return retryLocal(async()=>{
+      const status=await this.connectionStatus();
+      if (!isServiceReachable(status)) {
+        throw Object.assign(new Error(relayState(status).forced
+          ? 'TCP 中继仍未连通。请导出诊断，稍后重试。' : 'ZeroTier 节点仍未上线，请稍后重试。'),{code:'EAGAIN'});
+      }
+      return status;
+    });
+  }
+  async registerNetwork(id) {
+    const submit=()=>this.api('POST', `/network/${id}`, JOIN_SETTINGS);
+    if (!this.managedWindows) return submit();
+    let attempted=false;
+    return retryLocal(async()=>{
+      // The service may have accepted the POST before the response was lost.
+      if (attempted) {
+        const networks=await this.api('GET','/network');
+        if (networks.some(net=>(net.id || net.nwid)===id)) return;
+      }
+      attempted=true;
+      await submit();
+    });
+  }
   async acceptApplication(value) {
     const room = this.room;
     if (!room?.host) throw new Error('只有房主可以读取加入申请。');
@@ -142,7 +184,7 @@ class Network {
   async create(name) {
     if (this.room) throw new Error('请先离开当前房间。');
     name = String(name || '').trim().slice(0, 48) || '文明6好友局';
-    const status = await this.connectionStatus();
+    const status = await this.waitForNode();
     const owner = nodeId(status.address);
     // 随机选择私有 /24 网段，并排除房主已有接口网段；朋友端仍需检查冲突。
     const occupied = Object.values(os.networkInterfaces()).flat().filter(Boolean).map(i => i.address);
@@ -159,7 +201,7 @@ class Network {
       });
       id = networkId(created.id || created.nwid);
       await this.api('POST', `/controller/network/${id}/member/${owner}`, {authorized:true});
-      await this.api('POST', `/network/${id}`, JOIN_SETTINGS);
+      await this.registerNetwork(id);
       await this.save({id,name,host:true,enhanced:relayState(status).forced});
       return this.room;
     } catch (error) {
@@ -173,15 +215,16 @@ class Network {
   async join(code, prepare) {
     if (this.room) throw new Error('请先离开当前房间。');
     const {id, hostIp, hostNickname, enhanced} = parseInvite(code);
-    const status = await this.connectionStatus();
-    if (enhanced && !relayState(status).forced && prepare) await prepare();
-    const networks = await this.api('GET', '/network');
+    if (enhanced && prepare && !relayState(await this.connectionStatus()).forced) await prepare();
+    await this.waitForNode();
+    const list=()=>this.api('GET','/network');
+    const networks = this.managedWindows ? await retryLocal(list) : await list();
     const hasNetwork = nwid => networks.some(network => (network.id || network.nwid) === nwid);
     const existingNetwork = hasNetwork(id);
     let joinedGame = false;
     try {
       if (!existingNetwork) {
-        await this.api('POST', `/network/${id}`, JOIN_SETTINGS);
+        await this.registerNetwork(id);
         joinedGame = true;
       }
       await this.save({id,host:false,existingNetwork,hostIp,hostNickname,enhanced});

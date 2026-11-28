@@ -13,6 +13,7 @@ const {MacBroadcast} = require('./macos-broadcast');
 const {WindowsBroadcast} = require('./windows-broadcast');
 const {RoomDiscovery} = require('./room-discovery');
 const {RoomProfiles,nickname} = require('./room-profiles');
+const {WindowsNode} = require('./windows-node');
 const {Startup,isConnected} = require('./startup');
 const {ConnectionDiagnostics} = require('./connection-diagnostics');
 const smokeTest=process.argv.includes('--smoke-test');
@@ -25,7 +26,9 @@ let screen='startup';
 let lastRoomSnapshot;
 const broadcast = new RoomDiscovery(process.platform==='win32' ? new WindowsBroadcast() : new MacBroadcast());
 const profiles = new RoomProfiles();
-const diagnostics = new ConnectionDiagnostics(requestLocalService,()=>service?.room);
+const windowsNode=process.platform==='win32' && !smokeTest
+  ? new WindowsNode(action=>diagnostics.mark(action)) : null;
+const diagnostics = new ConnectionDiagnostics(requestLocalService,()=>service?.room,undefined,()=>windowsNode?.endpoint?.pid);
 let installState={phase:'idle'}, downloadAbort;
 let fallbackVersionCheck, autoAttemptVersion;
 function installProgress(value) {
@@ -76,6 +79,7 @@ async function installZeroTier(detectedVersion) {
     if (replaceVersion) await resetDiscovery();
     if (replaceVersion && process.platform==='win32') {
       installProgress({phase:'replacing',message:`请完成 Windows 管理员授权。授权后会卸载 ZeroTier ${version}，然后安装 ${downloaded.version}。`});
+      if (windowsNode) { await windowsNode.stop(); windowsNode.required=false; }
       reboot=await replaceWindowsZeroTier(downloaded.path,version);
       await fs.rm(downloaded.directory,{recursive:true,force:true}).catch(()=>{});
     } else {
@@ -103,6 +107,11 @@ function replaceIfNeeded(version) {
     .finally(()=>{busy=false;});
 }
 async function requestLocalService(method, url, body) {
+  if (windowsNode?.required) {
+    const endpoint=windowsNode.endpoint;
+    if (!endpoint) throw windowsNode.failure || Object.assign(new Error('正在启动 Windows 节点。'),{code:'EAGAIN'});
+    return request(endpoint.token,method,url,body,endpoint.port);
+  }
   const port = await servicePort();
   const result = await requestWithServiceToken({
     cachedToken: token,
@@ -142,7 +151,10 @@ async function setRelay(enabled) {
   if (relayState(status).forced !== enabled) {
     await resetDiscovery();
     diagnostics.mark(enabled?'enable-forced-relay':'restore-standard');
-    await changeRelay(enabled,()=>service.api('GET','/status'));
+    if (windowsNode) {
+      await windowsNode.restart(enabled?'force':'standard');
+      if (relayState(await service.connectionStatus()).forced!==enabled) throw new Error('ZeroTier 尚未应用所选连接模式。');
+    } else await changeRelay(enabled,()=>service.api('GET','/status'));
   }
   await service.setRoomRelay(enabled);
 }
@@ -220,9 +232,10 @@ else app.whenReady().then(async()=>{
     installation:()=>installState,
     install:installZeroTier,
     resetInstallation:()=>installProgress({phase:'idle'}),
+    needsNode:windowsNode ? ()=>!windowsNode.endpoint : undefined,
     start:()=>{
       diagnostics.mark('start-service');
-      return startService();
+      return windowsNode ? windowsNode.start() : startService();
     },
     authorize:authorizeStartup,
     onState:value=>{
@@ -282,6 +295,10 @@ else app.whenReady().then(async()=>{
   handle('restartService',async()=>{
     await resetDiscovery();
     diagnostics.mark('restart-service');
+    if (windowsNode) {
+      await windowsNode.restart();
+      return {online:isServiceReachable(await service.waitForNode())};
+    }
     const status = await restartService(()=>service.api('GET','/status'),{ready:isServiceReachable});
     return {online:isServiceReachable(status)};
   },true);
@@ -298,6 +315,12 @@ else app.whenReady().then(async()=>{
   handle('token',async value=>{
     if(typeof value !== 'string' || !/^[a-zA-Z0-9]{16,128}$/.test(value.trim())) throw new Error('本机 API Token 格式无效。');
     const candidate = value.trim();
+    if (windowsNode?.required) {
+      if (!windowsNode.endpoint) throw new Error('请先启动 ZeroTier 进程。');
+      await request(candidate,'GET','/status',undefined,windowsNode.endpoint.port);
+      windowsNode.endpoint.token=candidate;
+      return;
+    }
     await request(candidate, 'GET', '/status', undefined, await servicePort());
     token = candidate;
   },true);
@@ -380,6 +403,7 @@ app.on('window-all-closed',()=>app.quit());
 app.on('before-quit',()=>{
   downloadAbort?.abort();
   diagnostics.stop();
+  void windowsNode?.stop();
   profiles.close();
   void broadcast.disable().catch(()=>{});
 });

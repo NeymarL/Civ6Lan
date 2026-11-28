@@ -66,16 +66,19 @@ async function run(){
   let current='61109';const read=async()=>current;
   assert.equal(await servicePort('/test',read),61109);current='61234';assert.equal(await servicePort('/test',read),61234);
   const original=http.request;
+  let abortResponse=false;
   try{
     http.request=(options,callback)=>{
       assert.equal(options.hostname,'127.0.0.1');assert.equal(options.port,61109);
       assert(options.agent instanceof http.Agent && options.agent!==http.globalAgent);
       const req=new EventEmitter();req.setTimeout=()=>{};req.end=()=>{
-        const res=new EventEmitter();res.statusCode=200;callback(res);res.emit('data','{"online":true}');res.emit('end');
+        const res=new EventEmitter();res.statusCode=200;callback(res);if(abortResponse){res.emit('aborted');return;}res.emit('data','{"online":true}');res.emit('end');
       };return req;
     };
     assert.equal((await request('test-token','GET','/status',undefined,61109)).online,true);
     await assert.rejects(()=>request('test-token','GET','/status',undefined,65536));
+    abortResponse=true;
+    await assert.rejects(()=>request('test-token','GET','/status',undefined,61109),{code:'ECONNRESET'});
   }finally{http.request=original;}
   console.log('PASS: 动态端口、重启后端口变化、缺失默认值、无效/无权限文件、实际请求端口传递');
 }
