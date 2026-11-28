@@ -269,7 +269,7 @@ class Network {
     const room = this.room;
     const status = await this.api('GET','/status');
     const result = {
-      address:status.address,online:status.online,version:status.version,room,
+      address:status.address,online:status.online,reachable:isServiceReachable(status),version:status.version,room,
       expectedVersion:ZEROTIER_VERSION,versionMismatch:status.version!==ZEROTIER_VERSION,relay:relayState(status)
     };
     if (!room) return result;

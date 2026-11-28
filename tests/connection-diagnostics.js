@@ -1,7 +1,14 @@
 const assert = require('node:assert/strict');
 const {ConnectionDiagnostics} = require('../src/connection-diagnostics');
 
+const {relaySocketCounts}=require('../src/macos-relay-diagnostics');
 async function test() {
+  const header='Proto Recv-Q Send-Q Local Address Foreign Address (state) rxbytes txbytes rhiwat shiwat process:pid';
+  const row='tcp4 0 0 192.0.2.1.55000 204.80.128.1.443 SYN_SENT 0 0 0 0 zerotier-one:42';
+  const table=[header,row,row,row.replace('one:42','one:142'),row.replace('128.1','128.2')].join('\n');
+  assert.deepEqual(relaySocketCounts(table,42),{SYN_SENT:2});
+  assert.deepEqual(relaySocketCounts(table,1),{});
+  assert.equal(relaySocketCounts('permission denied',42),undefined);
   const room = {id:'0123456789abcdef',host:false,nickname:'private nickname'};
   let available=true, active=true, inspections=0;
   const monitor = new ConnectionDiagnostics(async (method,route)=>{

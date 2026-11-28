@@ -3,6 +3,8 @@ const {win32} = require('node:path');
 const {promisify} = require('node:util');
 const {relayState} = require('./enhanced-connection');
 
+const {inspectMacRelay}=require('./macos-relay-diagnostics');
+
 const exec = promisify(execFile);
 const INTERVAL_MS = 5000;
 const HISTORY_MS = 15 * 60 * 1000;
@@ -134,11 +136,13 @@ class ConnectionDiagnostics {
     if (this.lastState!==state) {
       this.lastState=state;
       reading.windowsService=await this.inspectWindows(pid);
+      reading.macService=await inspectMacRelay(reading.zeroTier);
     }
     return reading;
   }
   async report() {
     const [current, windowsEvents]=await Promise.all([this.sample(),windowsQuery(WINDOWS_EVENT_QUERY)]);
+    if (process.platform==='darwin' && !current.macService) current.macService=await inspectMacRelay(current.zeroTier);
     return {current,history:this.history.toSorted((a,b)=>a.time.localeCompare(b.time)),windowsEvents};
   }
 }

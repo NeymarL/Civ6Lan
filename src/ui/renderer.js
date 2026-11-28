@@ -129,17 +129,18 @@ function render(s){
   }
   $('relayPanel').hidden=s.versionMismatch;
   $('relayTitle').textContent=s.relay.forced?'增强连接 · 强制 TCP':'标准连接';
-  $('relayHint').textContent=s.relay.forced
+  $('relayHint').textContent=s.relay.active && !s.online ? 'TCP 已接通，正在等待上游节点响应。' : s.relay.forced
     ? s.relay.active?'已连接 TCP 中继。':'TCP 中继暂时断开。可导出诊断查看掉线记录。'
     : s.relay.active?'ZeroTier 已自动使用备用 TCP 中继。':'优先使用直连，必要时由 ZeroTier 回退到中继。';
   $('toggleRelay').textContent=s.relay.forced?'恢复标准连接':'强制 TCP 中继';
   renderInstall(installation);
-  // 本机服务可用就无需安装。尚未上线时保留授权连接入口。
+  // 成功读取设备状态即已取得本机 API 授权。
+  $('authorize').hidden=true;
   $('download').hidden=true;
   $('restartService').hidden=false;
-  const reachable=s.relay.active || (!s.relay.forced && s.online);
+  const reachable=s.reachable;
   $('connectionActions').hidden=Boolean(reachable);
-  $('service').textContent=s.relay.active?'ZeroTier TCP 中继已连通':s.relay.forced?'ZeroTier TCP 中继未连通':s.online?'ZeroTier 已连接互联网':'ZeroTier 运行中，尚未上线';
+  $('service').textContent=s.relay.active?(s.online?'ZeroTier TCP 中继已连通':'TCP 已接通，ZeroTier 尚未上线'):s.relay.forced?'ZeroTier TCP 中继未连通':s.online?'ZeroTier 已连接互联网':'ZeroTier 运行中，尚未上线';
   $('dot').className='dot'+(reachable?' online':'');
   $('device').textContent=`本机设备 ID：${s.address} · ZeroTier ${s.version}`;
   $('lobby').hidden=!!s.room; $('room').hidden=!s.room;
@@ -194,6 +195,7 @@ async function loadSnapshot(){
   try {
     render(await call('snapshot'));
   } catch(e) {
+    $('authorize').hidden=false;
     $('download').hidden=false;
     $('connectionActions').hidden=false;
     $('service').textContent='本机服务尚未连接';
