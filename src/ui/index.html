@@ -3,13 +3,13 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self' data:">
 <title>Civ6 LAN</title><link rel="stylesheet" href="style.css"></head>
 <body><main>
-<header><div class="brand">VI<span>CIV6 LAN</span></div><span class="badge">早期测试版 · 0.2.13</span></header>
+<header><div class="brand">VI<span>CIV6 LAN</span></div><span class="badge">早期测试版 · 0.2.15</span></header>
 <section class="intro"><div class="eyebrow">远方的朋友，同一张地图</div><h1>下一回合，一起。</h1><p>连接虚拟局域网，在文明 VI 中开始你们的对局。</p></section>
 <div id="notice" role="status" aria-live="polite" hidden></div>
 <section class="panel connection"><div><span class="dot" id="dot"></span><strong id="service">正在检查本机组网服务…</strong><p id="device">首次使用请点击“自动下载安装”，按系统提示完成安装。</p></div><div id="connectionActions" class="actions"><button id="download" class="quiet">自动下载安装</button><button id="restartService" class="quiet" hidden>重启 ZeroTier</button><button id="authorize">授权连接</button></div></section>
 <section id="installation" class="panel" hidden aria-live="polite"><strong id="installTitle">准备安装网络组件</strong><p id="installMessage"></p><progress id="installProgress" max="100" aria-label="ZeroTier 下载进度"></progress><div class="actions"><button id="cancelDownload" hidden>取消下载</button><button id="retryInstallCheck" hidden>安装后重试</button></div></section>
 <section id="versionNotice" class="panel connection" hidden><div><strong id="versionTitle"></strong><p id="versionMessage"></p></div><button id="replaceVersion">重试版本切换</button></section>
-<section id="relayPanel" class="panel connection" hidden><div><strong id="relayTitle">连接模式</strong><p id="relayHint"></p></div><button id="toggleRelay" class="quiet">开启增强连接</button></section>
+<section id="relayPanel" class="panel connection" hidden><div><strong id="relayTitle">连接模式</strong><p id="relayHint"></p></div><button id="toggleRelay" class="quiet">强制 TCP 中继</button></section>
 <details id="advanced"><summary>无法自动授权？输入本机 API Token</summary><p>用记事本或文本编辑器打开 ZeroTier 的 authtoken.secret，并粘贴文件里的一行字符。Windows 可在资源管理器地址栏输入 %LOCALAPPDATA%\ZeroTier 查找。令牌只在本机使用，请勿分享。</p><div class="row"><input id="token" type="password" autocomplete="off" placeholder="本机 authtoken.secret 内容" aria-label="本机 API Token"><button id="saveToken">连接</button></div></details>
 <form id="nicknameForm" class="panel profile">
   <label for="nickname">我的昵称</label>

@@ -4,6 +4,7 @@ const titles = {
   starting:'正在启动 ZeroTier',
   authorizing:'正在授权连接',
   connecting:'正在连接 ZeroTier',
+  'relay-disconnected':'正在等待 TCP 中继',
   error:'启动检查未完成'
 };
 const installTitles = {
@@ -59,6 +60,8 @@ function render() {
   $('startupRetry').hidden=state.phase!=='error' && (!waiting || installation.reboot);
   $('startupRetry').textContent=waiting?'安装程序已关闭，重新检查':'重试';
   $('startupRestart').hidden=state.phase!=='connecting';
+  $('startupRestoreRelay').hidden=state.phase!=='relay-disconnected';
+  $('startupDiagnostics').hidden=!['connecting','relay-disconnected','error'].includes(state.phase);
   $('startupToken').hidden=state.phase!=='error';
 }
 
@@ -104,6 +107,14 @@ $('startupRestart').onclick=()=>recover(async()=>{
   render();
   await call('restartService');
 });
+$('startupRestoreRelay').onclick=()=>recover(()=>call('setRelay',false));
+$('startupDiagnostics').onclick=async()=>{
+  const button=$('startupDiagnostics');
+  button.disabled=true;
+  try {await call('diagnostics');}
+  catch(error) {showError(error.message);}
+  finally {button.disabled=false;}
+};
 $('tokenForm').onsubmit=event=>{
   event.preventDefault();
   const input=$('tokenValue'), value=input.value;

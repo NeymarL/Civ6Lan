@@ -168,6 +168,7 @@ async function run(){
     if(path==='/peer')return [{address:FRIEND,latency:42,paths:[{active:true}]},{address:'eeeeeeeeee',paths:[]}];
     return baseApi(method,path,body);
   };
+  await assert.rejects(()=>f.service.authorize(FRIEND,true),/先粘贴/);
   const callsBeforePaste=f.calls.length;
   assert.equal(await f.service.acceptApplication(application),'小白 🎲');
   assert.equal(f.saved().room.applications[FRIEND],'小白 🎲');
@@ -175,8 +176,8 @@ async function run(){
   const hostReopened = new Network(f.service.api,f.service.persist,f.saved());
   const early = await hostReopened.snapshot({includePeers:false});
   assert.deepEqual(early.members.find(m=>m.address===FRIEND),{address:FRIEND,authorized:false,awaitingDiscovery:true});
-  await assert.rejects(()=>hostReopened.authorize(FRIEND,true),/尚未识别/);
-  assert(f.calls.slice(callsBeforePaste).every(call=>call.method==='GET'));
+  await hostReopened.authorize(FRIEND,true);
+  assert.deepEqual(f.calls.at(-1),{method:'POST',path:`/controller/network/${ID}/member/${FRIEND}`,body:{authorized:true}});
 
   deviceDiscovered=true;
   const state=await f.service.snapshot();
@@ -189,6 +190,6 @@ async function run(){
   } finally {profiles.close();}
   await f.service.authorize(FRIEND,true);
   assert.equal(f.calls.at(-1).body.authorized,true);
-  console.log('PASS: 自动启用找房、取消和手动重试、昵称申请先于设备记录、设备记录恢复后批准、失败回滚');
+  console.log('PASS: 自动启用找房、提前批准已粘贴的昵称申请、成员显示、失败回滚');
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});
