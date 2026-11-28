@@ -8,7 +8,7 @@ const crypto=require('node:crypto');
 const net=require('node:net');
 const {spawn}=require('node:child_process');
 const {setTimeout:delay}=require('node:timers/promises');
-const {createRoom,joinRoom,invite,config}=require('../src/overlay/room');
+const {createRoom,joinRoom,invite,config,subnet}=require('../src/overlay/room');
 const {readState}=require('../src/overlay/launcher');
 async function free(){
   const s=net.createServer();
@@ -41,8 +41,8 @@ async function main(){
     }
     assert.ok(state,'未能连接核心 RPC');
     assert.ok(state.peers.some(p=>p.hostname==='C6-房主'),'房主未出现在访客的成员列表');
-    assert.match(state.ip,/^10\./);assert.ok(!state.ip.endsWith('.0')&&!state.ip.endsWith('.1'));
-    console.log('两个真实 EasyTier 核心已互见，访客取得独立 IP 。');
+    assert.ok(state.ip.startsWith(subnet(host.secret)+'.'));assert.ok(!state.ip.endsWith('.0')&&!state.ip.endsWith('.1'));
+    console.log('两个真实 EasyTier 核心已互见，访客取得独立 IP。');
   } finally {
     await Promise.all(children.map(p=>p.exitCode!==null||p.signalCode?null:new Promise(res=>{p.once('exit',res);p.kill();})));
     await fs.rm(dir,{recursive:true,force:true});

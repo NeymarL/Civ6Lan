@@ -60,13 +60,18 @@ else app.whenReady().then(async()=>{
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',e=>e.preventDefault());
   await win.loadFile(page);
+  if(process.argv.includes('--smoke-test')){
+    const visible=await win.webContents.executeJavaScript("window.rooms.state().then(s=>({screen:s.room?'room':'lobby',phase:s.phase,loaded:!!document.getElementById('create')}))");
+    if(!visible.loaded)throw new Error('房间窗口加载失败');
+    console.log(JSON.stringify(visible));app.quit();return;
+  }
   let polling=false;
   timer=setInterval(async()=>{
     if(polling||busy||quitting)return;
     polling=true;
     try{await controller.serialize(()=>controller.tick());}catch{controller.note('网络状态刷新失败');}finally{polling=false;}
   },2000);
-}).catch(e=>{console.error(e.message);app.quit();});
+}).catch(e=>{console.error(e.message);app.exit(1);});
 app.on('second-instance',()=>{win?.restore();win?.focus();});
 app.on('window-all-closed',()=>app.quit());
 app.on('before-quit',e=>{
