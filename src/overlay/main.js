@@ -72,7 +72,11 @@ else app.whenReady().then(async()=>{
     reconnect:async()=>{if(controller.model.room)await controller.connect();},
     leave:()=>controller.leave(),
     mode:(scope,value)=>controller.mode(scope,value),
-    copy:()=>{if(controller.model.room)clipboard.writeText(invite(controller.model.room));},
+    copy:()=>{
+      const code=controller.invitation;
+      if(!code)throw new Error('请先进入房间');
+      clipboard.writeText(code);
+    },
     steam:()=>shell.openExternal('steam://rungameid/289070'),
     diagnostics:async()=>{
       const result=await dialog.showSaveDialog(win,{defaultPath:'civ6-room-diagnostics.json',filters:[{name:'JSON',extensions:['json']}]});
@@ -88,10 +92,10 @@ else app.whenReady().then(async()=>{
       try{return await setup[action](...args);}finally{busy=false;}
     }
     if(!confirmed || event.senderFrame.url!==pathToFileURL(page).href)throw new Error('请先确认联机昵称');
-    if(action==='state')return controller.snapshot();
+    if(action==='state')return controller.viewState();
     if(!Object.hasOwn(operations,action)||busy||quitting)throw new Error('请等待当前操作完成');
     busy=true;
-    try{await controller.serialize(()=>operations[action](...args));return controller.snapshot();}
+    try{await controller.serialize(()=>operations[action](...args));return controller.viewState();}
     finally{busy=false;}
   });
   win=new BrowserWindow({width:480,height:460,resizable:false,maximizable:false,backgroundColor:'#0d1624',
@@ -109,6 +113,10 @@ else app.whenReady().then(async()=>{
     await win.webContents.executeJavaScript("document.querySelector('#nick').value='启动测试';document.querySelector('#nicknameForm').requestSubmit()");
     await loaded;
     const visible=await win.webContents.executeJavaScript("window.rooms.state().then(s=>({screen:s.room?'room':'lobby',phase:s.phase,loaded:!!document.getElementById('create')}))");
+    if(visible.screen==='room'){
+      const displayed=await win.webContents.executeJavaScript("document.getElementById('roomInvite').textContent");
+      if(!controller.invitation || displayed!==controller.invitation)throw new Error('房间邀请码显示错误');
+    }
     if(!visible.loaded)throw new Error('房间窗口加载失败');
     console.log(JSON.stringify(visible));app.quit();return;
   }

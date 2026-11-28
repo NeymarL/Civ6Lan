@@ -1,5 +1,5 @@
 const {isIPv4}=require('node:net');
-const {subnet}=require('./room');
+const {invite,subnet}=require('./room');
 
 class Controller {
   constructor({launch,readState,save,interfaces,policy}) {
@@ -94,6 +94,10 @@ class Controller {
     const phase=!ip?'正在配置虚拟网卡':peers.some(p=>!p.self)?'已连接房间成员':entry?'已接入节点，等待房间成员':'网卡已就绪，正在连接节点';
     this.state={phase,ip,entry,peers,stats:sample.stats};this.note(phase);
   }
+  get invitation() {return this.model.room ? invite(this.model.room) : '';}
+
+  viewState() {return {...this.snapshot(),invitation:this.invitation};}
+
   snapshot() {
     const {room,name}=this.model;
     return {...this.state,name,running:Boolean(this.session&&!this.session.ended),

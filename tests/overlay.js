@@ -19,17 +19,23 @@ async function test(){
   const c=new Controller({policy:{close(){},sync:async r=>verifyPolicy(r,policyPayload)},save:async m=>{saved=m;},interfaces,readState:async()=>sample,launch:async()=>{
     starts++;return {done:Promise.resolve(),stop:async()=>{stops++;}};
   }});
+  assert.equal(c.viewState().invitation,'');
+  await c.enter(host,'房主');
+  assert.equal(c.viewState().invitation,invite(host));
+  assert.equal(c.invitation,c.viewState().invitation);
+  await c.leave();starts=0;stops=0;
   await c.enter(guest,'客人');await c.tick();
   assert.equal(c.snapshot().ip,ip);
   await assert.rejects(()=>c.mode('all',true));
   const forced=signPolicy({...host,revision:1,all:true},'房主');
   policyPayload=forced;sample.peers=[{id:'1',hostname:'C6-房主',ipv4:base+'.1',cost:'relay(2)'}];
   await c.tick();await c.tick();
+  assert.equal(joinRoom(c.viewState().invitation).all,true);
   assert.equal(starts,2);assert.equal(stops,1);assert.equal(saved.room.all,true);
   assert.equal(c.snapshot().peers[0].path,'中继转发');
   assert.ok(!JSON.stringify(c.snapshot()).includes(guest.secret));
   policyPayload=label;await c.tick();assert.equal(saved.room.all,true);
-  await c.leave();assert.equal(stops,2);assert.equal(saved.room,null);
+  await c.leave();assert.equal(stops,2);assert.equal(saved.room,null);assert.equal(c.viewState().invitation,'');
   console.log('EasyTier room lifecycle, signed host policy and diagnostics OK');
 }
 test().catch(e=>{console.error(e);process.exitCode=1;});

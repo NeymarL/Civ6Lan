@@ -5,6 +5,8 @@ function draw(s) {
   state=s;const room=s.room;
   byId('phase').textContent=s.phase;
   byId('lobby').hidden=Boolean(room);byId('room').hidden=!room;
+  const invite=byId('roomInvite');
+  if(invite.textContent!==s.invitation)invite.textContent=s.invitation;
   if(room){
     byId('roomName').textContent=room.name;
     byId('address').textContent='本机虚拟 IP　'+(s.ip||'等待分配');
