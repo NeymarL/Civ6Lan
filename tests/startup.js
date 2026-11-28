@@ -39,7 +39,9 @@ async function test() {
   assert.equal((await stopped.startup.check()).phase,'authorizing');
   assert.equal((await stopped.startup.check()).phase,'connecting');
   assert.deepEqual(stopped.calls,['start','authorize']);
-  stopped.setStatus({version:expected,tcpFallbackActive:true});
+  stopped.setStatus({version:expected,online:false,tcpFallbackActive:true,config:{settings:{forceTcpRelay:true}}});
+  assert.match((await stopped.startup.check()).message,/等待 ZeroTier 上游节点/);
+  stopped.setStatus({version:expected,online:true,tcpFallbackActive:true});
   assert.equal((await stopped.startup.check()).phase,'nickname');
 
   const offline=fixture({status:{version:expected,online:false}});

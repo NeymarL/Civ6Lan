@@ -18,7 +18,7 @@ function relayState(status) {
 
 function isServiceReachable(status) {
   const {forced,active}=relayState(status);
-  return active || (!forced && status.online===true);
+  return status.online===true && (!forced || active);
 }
 
 // Only the fixed ZeroTier service directory and restart command are used.

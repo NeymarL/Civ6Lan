@@ -62,6 +62,9 @@ class Startup {
           : 'ZeroTier 进程已启动，等待节点上线已超过 30 秒。可重试或导出诊断。');
       }
     }
+    if (status && relayState(status).active && !status.online) {
+      return this.show(relayState(status).forced?'relay-disconnected':'connecting','TCP 已接通，正在等待 ZeroTier 上游节点响应。');
+    }
     if (status && relayState(status).forced) return this.show('relay-disconnected','ZeroTier 服务已启动，TCP 中继仍在重连。可以导出诊断，查看掉线前后的状态。');
     if (status) return this.show('connecting','ZeroTier 已启动，正在等待上线。');
     if (!this.startedAt) {
