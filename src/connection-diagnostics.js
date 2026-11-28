@@ -33,8 +33,8 @@ const WINDOWS_EVENT_QUERY = `
 $start = (Get-Date).AddMinutes(-15)
 $events = @(
   Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Service Control Manager';
-    Id=7023,7024,7031,7034,7036;StartTime=$start} -ErrorAction SilentlyContinue |
-    Where-Object {$_.Properties.Count -gt 0 -and $_.Properties[0].Value -match '^ZeroTier'} |
+    Id=7009,7011,7023,7024,7031,7034,7036;StartTime=$start} -ErrorAction SilentlyContinue |
+    Where-Object {@($_.Properties | Where-Object {$_.Value -match '^ZeroTier'}).Count -gt 0} |
     Select-Object -First 40
   Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Application Error';
     Id=1000;StartTime=$start} -ErrorAction SilentlyContinue |

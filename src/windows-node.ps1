@@ -38,6 +38,61 @@ $binary = $null
 $gate = $null
 $hasGate = $false
 $stage = 'handshake'
+function Force-KillProcessId([int]$processId) {
+  if ($processId -le 0) { return }
+  $taskkill = Join-Path ([Environment]::SystemDirectory) 'taskkill.exe'
+  try {
+    $killProc = Start-Process -FilePath $taskkill -ArgumentList '/F','/PID',"$processId" -WindowStyle Hidden -PassThru -ErrorAction Stop
+    try {
+      if (!$killProc.WaitForExit(5000)) { try { $killProc.Kill() } catch {} }
+    } finally { $killProc.Dispose() }
+  } catch {
+    Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Get-ZeroTierProcessIds([string]$exePath) {
+  try {
+    return @(Get-CimInstance Win32_Process -Filter "Name='zerotier-one_x64.exe'" -ErrorAction Stop |
+      Where-Object { $_.ExecutablePath -eq $exePath } |
+      ForEach-Object { [int]$_.ProcessId })
+  } catch {
+    return @(Get-Process -Name 'zerotier-one_x64' -ErrorAction SilentlyContinue |
+      Where-Object { try { $_.Path -eq $exePath } catch { $false } } |
+      ForEach-Object { [int]$_.Id })
+  }
+}
+
+function Stop-ZeroTierProcesses([string]$exePath, [int]$graceMs = 0, [int]$timeoutMs = 5000) {
+  if ($graceMs -gt 0) {
+    $graceDeadline = [DateTime]::UtcNow.AddMilliseconds($graceMs)
+    while ([DateTime]::UtcNow -lt $graceDeadline) {
+      if (@(Get-ZeroTierProcessIds $exePath).Count -eq 0) { return $true }
+      Start-Sleep -Milliseconds 200
+    }
+  }
+  $remaining = @(Get-ZeroTierProcessIds $exePath)
+  if ($remaining.Count -eq 0) { return $true }
+  foreach ($procId in $remaining) { Force-KillProcessId $procId }
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($timeoutMs)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    if (@(Get-ZeroTierProcessIds $exePath).Count -eq 0) { return $true }
+    Start-Sleep -Milliseconds 200
+  }
+  return (@(Get-ZeroTierProcessIds $exePath).Count -eq 0)
+}
+
+function Wait-ServiceStopped($svc, [int]$timeoutMs) {
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($timeoutMs)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $svc.Refresh()
+    if ($svc.Status -eq 'Stopped') { return $true }
+    Start-Sleep -Milliseconds 200
+  }
+  $svc.Refresh()
+  return ($svc.Status -eq 'Stopped')
+}
+
 function Stop-OwnedNode {
   if ($node -and !$node.HasExited) {
     # The child has its own hidden console. Let ZeroTier flush controller state.
@@ -48,7 +103,10 @@ function Stop-OwnedNode {
       [void]$node.WaitForExit(4000)
       [void][Civ6Console]::FreeConsole()
     }
-    if (!$node.HasExited) { $node.Kill(); $node.WaitForExit() }
+    if (!$node.HasExited) {
+      try { $node.Kill() } catch { Force-KillProcessId $node.Id }
+      [void]$node.WaitForExit(5000)
+    }
   }
 }
 try {
@@ -87,14 +145,40 @@ public static class Civ6Console {
   catch [Threading.AbandonedMutexException] { $hasGate = $true }
   if (!$hasGate) { throw 'in-use' }
   $service = Get-Service -Name ZeroTierOneService
-  if ($service.Status -eq 'StartPending') { $service.WaitForStatus('Running',[TimeSpan]::FromSeconds(15)) }
-  if ($service.Status -eq 'StopPending') { $service.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(15)) }
-  if ($service.Status -eq 'Running') {
-    $restore = $true
-    Stop-Service -InputObject $service
-    $service.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(15))
-  } elseif ($service.Status -ne 'Stopped') { throw 'service' }
-  if (Get-Process -Name 'zerotier-one_x64' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) { throw 'in-use' }
+  if ($service.Status -in @('Running','StartPending','ContinuePending')) { $restore = $true }
+  if ($service.Status -ne 'Stopped') {
+    $sc = Join-Path ([Environment]::SystemDirectory) 'sc.exe'
+    $stopCmd = $null
+    try {
+      if ($service.Status -eq 'StartPending') {
+        $startDeadline = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $startDeadline -and $service.Status -eq 'StartPending') {
+          Start-Sleep -Milliseconds 200
+          $service.Refresh()
+        }
+      }
+      if ($service.Status -notin @('Stopped','StopPending')) {
+        $stopCmd = Start-Process -FilePath $sc -ArgumentList 'stop','ZeroTierOneService' -WindowStyle Hidden -PassThru
+      }
+      if (!(Wait-ServiceStopped $service 5000)) {
+        $cim = Get-CimInstance Win32_Service -Filter "Name='ZeroTierOneService'" -ErrorAction SilentlyContinue
+        if ($cim -and $cim.ProcessId -gt 0) {
+          Force-KillProcessId ([int]$cim.ProcessId)
+        }
+        [void](Stop-ZeroTierProcesses $exe 0 5000)
+        if (!(Wait-ServiceStopped $service 10000)) { throw 'service' }
+      }
+    } finally {
+      if ($stopCmd) {
+        if (!$stopCmd.HasExited) {
+          [void]$stopCmd.WaitForExit(2000)
+          if (!$stopCmd.HasExited) { try { $stopCmd.Kill() } catch {} }
+        }
+        $stopCmd.Dispose()
+      }
+    }
+  }
+  if (!(Stop-ZeroTierProcesses $exe 1500 5000)) { throw 'in-use' }
   while ($true) {
     $stage = 'launch'
     $node = Start-Process -FilePath $exe -ArgumentList '-C' -WorkingDirectory $directory -WindowStyle Hidden -PassThru
@@ -142,7 +226,12 @@ public static class Civ6Console {
   try { Stop-OwnedNode }
   finally {
     if ($binary) { $binary.Dispose() }
-    try { if ($restore) { Start-Service -Name ZeroTierOneService } }
+    try {
+      if ($restore) {
+        $svc = Get-Service -Name ZeroTierOneService -ErrorAction SilentlyContinue
+        if ($svc -and $svc.Status -eq 'Stopped') { Start-Service -InputObject $svc -ErrorAction SilentlyContinue }
+      }
+    } catch {}
     finally {
       if ($hasGate) { $gate.ReleaseMutex() }
       if ($gate) { $gate.Dispose() }
