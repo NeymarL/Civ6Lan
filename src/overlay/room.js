@@ -5,7 +5,11 @@ const {nickname} = require('../room-profiles');
 
 const header = 'C6E1.';
 const publicPrefix = Buffer.from('302a300506032b6570032100','hex');
-const entry = 'public.easytier.cn:11010';
+const entries = [
+  '183.230.36.171:11010',
+  'easytier.weiai.org.cn:11010',
+  'et.sumnight.top:11010'
+];
 const hash = value => crypto.createHash('sha256').update(value).digest();
 const encode = value => Buffer.from(value).toString('base64url');
 function decode(value, bytes) {
@@ -79,14 +83,14 @@ function config(room, name, rpc, instance, platform=process.platform) {
   const base=subnet(room.secret);
   const relay=room.all || room.personal;
   const q=JSON.stringify;
-  const udp='udp://'+entry,tcp='tcp://'+entry;
+  const peers=entries.flatMap(host=>relay?['tcp://'+host]:['udp://'+host,'tcp://'+host]);
   return [
     'instance_id = '+q(instance), 'instance_name = "civ6-lan"',
     'hostname = '+q(peerName(name)), 'ipv4 = '+q(base+(room.privateKey?'.1/24':'.0/24')),
     'dhcp = '+!room.privateKey, 'listeners = ["udp://0.0.0.0:0","tcp://0.0.0.0:0"]',
     'rpc_portal = '+q('127.0.0.1:'+rpc),'[network_identity]',
     'network_name = '+q('civ6-'+hash(room.secret).toString('hex').slice(0,24)), 'network_secret = '+q(room.secret),
-    ...(relay?[tcp]:[udp,tcp]).map(uri=>'[[peer]]\nuri = '+q(uri)),
+    ...peers.map(uri=>'[[peer]]\nuri = '+q(uri)),
     '[flags]','disable_p2p = '+Boolean(relay),'enable_udp_broadcast_relay = '+(platform==='win32'),
     'relay_network_whitelist = ""','disable_upnp = true','default_protocol = '+q(relay?'tcp':'udp')
   ].join('\n')+'\n';
