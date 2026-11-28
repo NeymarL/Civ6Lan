@@ -128,19 +128,18 @@ function render(s){
     $('versionMessage').textContent=`本机当前运行 ${s.version}。App 会自动下载所需版本。请按系统提示完成替换，ZeroTier 连接会短暂中断。`;
   }
   $('relayPanel').hidden=s.versionMismatch;
-  $('relayTitle').textContent=s.relay.forced?'增强连接':'标准连接';
+  $('relayTitle').textContent=s.relay.forced?'增强连接 · 强制 TCP':'标准连接';
   $('relayHint').textContent=s.relay.forced
-    ? s.relay.active?'TCP 中继已连通。':'已启用 TCP 中继，正在等待连通。'
-    : s.room?.enhanced?'房主推荐使用增强连接。'
-    : s.relay.active?'ZeroTier 正在使用备用 TCP 中继。':'直连不稳定时，可以尝试通过 TCP 中继连接。';
-  $('toggleRelay').textContent=s.relay.forced?'恢复标准连接':'开启增强连接';
+    ? s.relay.active?'已连接 TCP 中继。':'TCP 中继暂时断开。可导出诊断查看掉线记录。'
+    : s.relay.active?'ZeroTier 已自动使用备用 TCP 中继。':'优先使用直连，必要时由 ZeroTier 回退到中继。';
+  $('toggleRelay').textContent=s.relay.forced?'恢复标准连接':'强制 TCP 中继';
   renderInstall(installation);
   // 本机服务可用就无需安装。尚未上线时保留授权连接入口。
   $('download').hidden=true;
   $('restartService').hidden=false;
-  const reachable=s.online || s.relay.active;
+  const reachable=s.relay.active || (!s.relay.forced && s.online);
   $('connectionActions').hidden=Boolean(reachable);
-  $('service').textContent=s.relay.active?'ZeroTier TCP 中继已连通':s.online?'ZeroTier 已连接互联网':'ZeroTier 运行中，尚未上线';
+  $('service').textContent=s.relay.active?'ZeroTier TCP 中继已连通':s.relay.forced?'ZeroTier TCP 中继未连通':s.online?'ZeroTier 已连接互联网':'ZeroTier 运行中，尚未上线';
   $('dot').className='dot'+(reachable?' online':'');
   $('device').textContent=`本机设备 ID：${s.address} · ZeroTier ${s.version}`;
   $('lobby').hidden=!!s.room; $('room').hidden=!s.room;
@@ -165,12 +164,12 @@ function render(s){
   $('count').textContent=s.room.host?`${members.filter(m=>m.authorized).length} / ${members.filter(m=>!m.awaitingDiscovery).length}`:'仅房主可查看';
   $('guestActions').hidden=s.room.host;
   $('applications').hidden=!s.room.host;
-  $('applicationHint').textContent=members.some(m=>!m.authorized)
-    ? '只有设备 ID 时，可粘贴朋友发来的昵称申请。'
-    : '暂无待批准申请。可以先粘贴朋友发来的昵称申请。';
+  $('applicationHint').textContent=members.some(m=>m.awaitingDiscovery)
+    ? '可以先核对并批准已粘贴的申请。朋友还需要连通房主才能拿到虚拟 IP。'
+    : '朋友的申请没出现在这里时，可请对方复制昵称申请，再粘贴到这里。';
   $('hint').textContent=ready?'网络已配置。请在文明6中验证房间发现与连接。':s.room.host?'等待网络配置完成。若持续失败，请检查 ZeroTier 服务和网络连接。':s.network.status==='ACCESS_DENIED'
-    ? '已提交加入申请，等待房主批准。复制昵称申请发给房主，批准后会自动连接房间。'
-    : '可以先复制昵称申请发给房主，并留意上方的网络状态。';
+    ? '已联系到房主，等待批准。若房主没有看到申请，复制昵称申请发给对方。'
+    : '还未收到房主的网络配置。复制昵称申请发给房主，并请房主保持 App 和 ZeroTier 运行。';
   $('members').replaceChildren();
   $('pendingMembers').replaceChildren();
   for(const m of members){
@@ -180,10 +179,10 @@ function render(s){
     const role=id===s.address?'（本机）':id===s.room.id.slice(0,10)?'（房主）':'';
     title.textContent=(m.nickname || id)+role;text.append(title,document.createElement('br'));
     const small=document.createElement('small');
-    const status=m.authorized?'已批准':m.awaitingDiscovery?'等待 ZeroTier 识别设备':'待批准';
+    const status=m.authorized?'已批准':m.awaitingDiscovery?'待批准 · 来自粘贴的申请':'待批准';
     small.textContent=[m.nickname && id,status,...(m.ipAssignments || [])].filter(Boolean).join(' · ');
     text.append(small);row.append(text);
-    if(s.room.host && id!==s.address && !m.awaitingDiscovery){const button=document.createElement('button');button.textContent=m.authorized?'撤销授权':'核对后批准';button.disabled=working;button.onclick=()=>action(()=>call('member',id,!m.authorized));row.append(button);}
+    if(s.room.host && id!==s.address){const button=document.createElement('button');button.textContent=m.authorized?'撤销授权':'核对后批准';button.disabled=working;button.onclick=()=>action(()=>call('member',id,!m.authorized));row.append(button);}
     $(s.room.host && !m.authorized?'pendingMembers':'members').append(row);
   }
 }
@@ -247,7 +246,11 @@ $('updateHostInfo').onclick=()=>action(async()=>{await call('updateHostInfo');no
 $('measureLinks').onclick=()=>void refreshRoomLinks();
 $('download').onclick=()=>action(()=>call('download'));
 $('replaceVersion').onclick=()=>action(()=>call('download'));
-$('toggleRelay').onclick=()=>action(()=>call('setRelay',!state.relay.forced));
+$('toggleRelay').onclick=()=>action(async()=>{
+  notice('正在切换连接模式。请留意系统授权提示，并等待 ZeroTier 重连。');
+  await call('setRelay',!state.relay.forced);
+  notice();
+});
 $('cancelDownload').onclick=async()=>{try{await call('cancelDownload');}catch(e){notice(e.message);}};
 $('retryInstallCheck').onclick=()=>action(()=>call('retryInstallCheck'));
 $('steam').onclick=()=>action(()=>call('steam'));

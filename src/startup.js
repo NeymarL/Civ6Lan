@@ -1,8 +1,8 @@
 const {ZEROTIER_VERSION} = require('./installer');
-const {relayState} = require('./enhanced-connection');
+const {isServiceReachable,relayState} = require('./enhanced-connection');
 
 function isConnected(status) {
-  return status.version===ZEROTIER_VERSION && (status.online===true || relayState(status).active);
+  return status.version===ZEROTIER_VERSION && isServiceReachable(status);
 }
 
 class Startup {
@@ -34,7 +34,8 @@ class Startup {
     const {readStatus, installedVersion, installation, install, resetInstallation, start, authorize} = this.dependencies;
     let status, failure;
     try { status=await readStatus(); } catch (error) { failure=error; }
-    if (status && isConnected(status)) return this.show('nickname');
+    const needsNode=this.dependencies.needsNode?.();
+    if (!needsNode && status && isConnected(status)) return this.show('nickname');
 
     const installing = installation();
     if (installing.reboot) return this.show('installing');
@@ -47,6 +48,21 @@ class Startup {
       return this.state;
     }
 
+    if (needsNode) {
+      this.show('starting','正在启动 Windows 上的 ZeroTier 进程。请完成管理员授权。');
+      await start();
+      this.startedAt=Date.now();
+      return this.show('connecting','ZeroTier 进程已启动，正在等待节点上线。');
+    }
+    if (this.dependencies.needsNode && status) {
+      this.startedAt ??= Date.now();
+      if (Date.now()-this.startedAt>=30000) {
+        return this.show('error',relayState(status).forced
+          ? 'ZeroTier 进程已启动，等待 TCP 中继连通已超过 30 秒。增强连接仍已开启，可重试或导出诊断。'
+          : 'ZeroTier 进程已启动，等待节点上线已超过 30 秒。可重试或导出诊断。');
+      }
+    }
+    if (status && relayState(status).forced) return this.show('relay-disconnected','ZeroTier 服务已启动，TCP 中继仍在重连。可以导出诊断，查看掉线前后的状态。');
     if (status) return this.show('connecting','ZeroTier 已启动，正在等待上线。');
     if (!this.startedAt) {
       this.show('starting','正在启动 ZeroTier。若系统弹出管理员授权，请完成授权。');

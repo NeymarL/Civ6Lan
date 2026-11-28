@@ -7,13 +7,15 @@ const {Network,request,inviteCode,parseInvite,applicationCode} = require('./netw
 const {downloadInstaller,ZEROTIER_VERSION} = require('./installer');
 const {servicePort,requestWithServiceToken} = require('./service-config');
 const {restartService,startService} = require('./restart-service');
-const {changeRelay,relayState} = require('./enhanced-connection');
+const {changeRelay,relayState,isServiceReachable} = require('./enhanced-connection');
 const {installedVersion,replaceWindowsZeroTier} = require('./replace-zerotier');
 const {MacBroadcast} = require('./macos-broadcast');
 const {WindowsBroadcast} = require('./windows-broadcast');
 const {RoomDiscovery} = require('./room-discovery');
 const {RoomProfiles,nickname} = require('./room-profiles');
+const {WindowsNode} = require('./windows-node');
 const {Startup,isConnected} = require('./startup');
+const {ConnectionDiagnostics} = require('./connection-diagnostics');
 const smokeTest=process.argv.includes('--smoke-test');
 if(process.argv.some(arg=>['--smoke-test','--download-test'].includes(arg))) {
   const testData=path.join(os.tmpdir(),'civ6-lan-check-'+process.pid);
@@ -24,6 +26,9 @@ let screen='startup';
 let lastRoomSnapshot;
 const broadcast = new RoomDiscovery(process.platform==='win32' ? new WindowsBroadcast() : new MacBroadcast());
 const profiles = new RoomProfiles();
+const windowsNode=process.platform==='win32' && !smokeTest
+  ? new WindowsNode(action=>diagnostics.mark(action)) : null;
+const diagnostics = new ConnectionDiagnostics(requestLocalService,()=>service?.room,undefined,()=>windowsNode?.endpoint?.pid);
 let installState={phase:'idle'}, downloadAbort;
 let fallbackVersionCheck, autoAttemptVersion;
 function installProgress(value) {
@@ -74,6 +79,7 @@ async function installZeroTier(detectedVersion) {
     if (replaceVersion) await resetDiscovery();
     if (replaceVersion && process.platform==='win32') {
       installProgress({phase:'replacing',message:`请完成 Windows 管理员授权。授权后会卸载 ZeroTier ${version}，然后安装 ${downloaded.version}。`});
+      if (windowsNode) { await windowsNode.stop(); windowsNode.required=false; }
       reboot=await replaceWindowsZeroTier(downloaded.path,version);
       await fs.rm(downloaded.directory,{recursive:true,force:true}).catch(()=>{});
     } else {
@@ -101,6 +107,11 @@ function replaceIfNeeded(version) {
     .finally(()=>{busy=false;});
 }
 async function requestLocalService(method, url, body) {
+  if (windowsNode?.required) {
+    const endpoint=windowsNode.endpoint;
+    if (!endpoint) throw windowsNode.failure || Object.assign(new Error('正在启动 Windows 节点。'),{code:'EAGAIN'});
+    return request(endpoint.token,method,url,body,endpoint.port);
+  }
   const port = await servicePort();
   const result = await requestWithServiceToken({
     cachedToken: token,
@@ -128,7 +139,7 @@ function handle(name, fn, mutation = false) {
     finally { if(mutation) busy=false; }
   });
 }
-const setupMethods = new Set(['startupCheck','confirmStartupNickname','nickname','token','cancelDownload','installStatus','restartService']);
+const setupMethods = new Set(['startupCheck','confirmStartupNickname','nickname','token','cancelDownload','installStatus','restartService','setRelay','diagnostics']);
 async function resetDiscovery() {
   await broadcast.disable();
   broadcast.useRoom(undefined);
@@ -139,7 +150,11 @@ async function setRelay(enabled) {
   const status = await service.connectionStatus();
   if (relayState(status).forced !== enabled) {
     await resetDiscovery();
-    await changeRelay(enabled,()=>service.api('GET','/status'));
+    diagnostics.mark(enabled?'enable-forced-relay':'restore-standard');
+    if (windowsNode) {
+      await windowsNode.restart(enabled?'force':'standard');
+      if (relayState(await service.connectionStatus()).forced!==enabled) throw new Error('ZeroTier 尚未应用所选连接模式。');
+    } else await changeRelay(enabled,()=>service.api('GET','/status'));
   }
   await service.setRoomRelay(enabled);
 }
@@ -208,6 +223,7 @@ else app.whenReady().then(async()=>{
     } catch (_) { saved.room=null; }
   }
   service=new Network(requestLocalService,atomicSave,saved || {});
+  if (!smokeTest) diagnostics.start();
   const readStartupStatus=smokeTest
     ? async()=>({version:ZEROTIER_VERSION,online:true})
     : ()=>service.api('GET','/status');
@@ -216,7 +232,11 @@ else app.whenReady().then(async()=>{
     installation:()=>installState,
     install:installZeroTier,
     resetInstallation:()=>installProgress({phase:'idle'}),
-    start:startService,
+    needsNode:windowsNode ? ()=>!windowsNode.endpoint : undefined,
+    start:()=>{
+      diagnostics.mark('start-service');
+      return windowsNode ? windowsNode.start() : startService();
+    },
     authorize:authorizeStartup,
     onState:value=>{
       if(win && !win.isDestroyed() && screen==='startup') win.webContents.send('startup-progress',value);
@@ -274,12 +294,18 @@ else app.whenReady().then(async()=>{
   handle('disableDiscovery',()=>broadcast.disable(),true);
   handle('restartService',async()=>{
     await resetDiscovery();
-    const status = await restartService(()=>service.api('GET','/status'));
-    return {online:status.online || relayState(status).active};
+    diagnostics.mark('restart-service');
+    if (windowsNode) {
+      await windowsNode.restart();
+      return {online:isServiceReachable(await service.waitForNode())};
+    }
+    const status = await restartService(()=>service.api('GET','/status'),{ready:isServiceReachable});
+    return {online:isServiceReachable(status)};
   },true);
   handle('setRelay',async enabled=>{
     if (typeof enabled !== 'boolean') throw new Error('连接模式无效。');
-    const title = enabled ? '开启增强连接' : '恢复标准连接';
+    if (screen==='startup' && enabled) throw new Error('请先完成启动设置。');
+    const title = enabled ? '强制 TCP 中继' : '恢复标准连接';
     const result = await dialog.showMessageBox(win,{
       type:'question',buttons:['取消',title],defaultId:0,cancelId:0,
       message:title,detail:relayImpact
@@ -289,17 +315,24 @@ else app.whenReady().then(async()=>{
   handle('token',async value=>{
     if(typeof value !== 'string' || !/^[a-zA-Z0-9]{16,128}$/.test(value.trim())) throw new Error('本机 API Token 格式无效。');
     const candidate = value.trim();
+    if (windowsNode?.required) {
+      if (!windowsNode.endpoint) throw new Error('请先启动 ZeroTier 进程。');
+      await request(candidate,'GET','/status',undefined,windowsNode.endpoint.port);
+      windowsNode.endpoint.token=candidate;
+      return;
+    }
     await request(candidate, 'GET', '/status', undefined, await servicePort());
     token = candidate;
   },true);
   handle('create',name=>service.create(name),true);
   handle('join',code=>service.join(code,async()=>{
     const result = await dialog.showMessageBox(win,{
-      type:'question',buttons:['取消加入','开启增强连接并加入','用标准连接加入'],defaultId:1,cancelId:0,
-      message:'房主推荐使用增强连接',detail:relayImpact
+      type:'question',buttons:['取消加入','用标准连接加入','强制 TCP 中继并加入'],defaultId:1,cancelId:0,
+      message:'房主启用了强制 TCP 中继',
+      detail:'标准连接优先直连，ZeroTier 可按本机设置回退到中继。强制中继会重启 ZeroTier，短暂中断本机虚拟网络。'
     });
     if (result.response===0) throw new Error('已取消加入房间。');
-    if (result.response===1) await setRelay(true);
+    if (result.response===2) await setRelay(true);
   }),true);
   handle('member',(id,allow)=>service.authorize(id,allow),true);
   handle('leave',async()=>{
@@ -337,9 +370,9 @@ else app.whenReady().then(async()=>{
   });
   handle('steam',()=>shell.openExternal('steam://rungameid/289070'));
   handle('diagnostics',async()=>{
-    const state=await service.snapshot();
+    const report=await diagnostics.report();
     const result=await dialog.showSaveDialog(win,{defaultPath:'civ6-lan-diagnostics.json',filters:[{name:'JSON',extensions:['json']}]});
-    if(!result.canceled) await fs.writeFile(result.filePath,JSON.stringify({time:new Date().toISOString(),platform:process.platform,...state},null,2));
+    if(!result.canceled) await fs.writeFile(result.filePath,JSON.stringify({time:new Date().toISOString(),platform:process.platform,appVersion:app.getVersion(),...report},null,2));
   });
   win=new BrowserWindow({width:480,height:460,resizable:false,maximizable:false,backgroundColor:'#0d1624',title:'Civ6 LAN',
     webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
@@ -369,6 +402,8 @@ else app.whenReady().then(async()=>{
 app.on('window-all-closed',()=>app.quit());
 app.on('before-quit',()=>{
   downloadAbort?.abort();
+  diagnostics.stop();
+  void windowsNode?.stop();
   profiles.close();
   void broadcast.disable().catch(()=>{});
 });
