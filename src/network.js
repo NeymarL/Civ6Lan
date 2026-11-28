@@ -7,6 +7,9 @@ const {needsMacHostingRepair} = require('./service-config');
 const {ZEROTIER_VERSION} = require('./installer');
 const {relayState} = require('./enhanced-connection');
 
+// The ZeroTier control API is loopback-only. A global HTTP proxy must never
+// receive local API requests or their authentication token.
+const loopbackAgent = new http.Agent({keepAlive:false});
 const JOIN_SETTINGS = {allowManaged:true,allowGlobal:false,allowDefault:false,allowDNS:false};
 
 function networkId(value) {
@@ -72,7 +75,7 @@ function request(token, method, path, body, port=9993) {
   if(!Number.isInteger(port) || port<1 || port>65535)return Promise.reject(new Error('本机服务端口无效。'));
   return new Promise((resolve, reject) => {
     const data = body === undefined ? undefined : JSON.stringify(body);
-    const req = http.request({hostname:'127.0.0.1', port, path, method,
+    const req = http.request({hostname:'127.0.0.1', port, path, method, agent:loopbackAgent,
       headers:{'X-ZT1-Auth':token, 'Content-Type':'application/json'}}, res => {
       let raw = '';
       res.on('data', chunk => { raw += chunk; if (raw.length > 4e6) req.destroy(new Error('服务响应过大。')); });
@@ -87,11 +90,11 @@ function request(token, method, path, body, port=9993) {
         try { resolve(raw ? JSON.parse(raw) : {}); } catch (_) { reject(new Error('ZeroTier 响应格式无效。')); }
       });
     });
-    req.setTimeout(6000, () => req.destroy(new Error('本机 ZeroTier 服务响应超时。')));
+    req.setTimeout(6000, () => req.destroy(Object.assign(new Error('本机 ZeroTier 服务响应超时。'),{code:'ETIMEDOUT'})));
     req.on('error', error => {
       if(error.code === 'ECONNREFUSED') {
         const hint = process.platform === 'win32' ? '请到任务管理器 → 服务，确认 ZeroTierOneService 正在运行。' : '请确认 ZeroTier 服务正在运行。';
-        reject(new Error(`无法连接本机 ZeroTier 服务（端口 ${port}）。${hint}`));
+        reject(Object.assign(new Error(`无法连接本机 ZeroTier 服务（端口 ${port}）。${hint}`),{code:error.code}));
       } else if (error.code==='ECONNRESET') {
         reject(Object.assign(new Error('本机 ZeroTier 服务中断了连接，请等服务恢复后再试。'), {code:error.code}));
       } else reject(error);
@@ -210,11 +213,11 @@ class Network {
     if (needsMacHostingRepair(status.version)) throw new Error('请先安装兼容建房的 ZeroTier，再批准成员。');
     if (member === status.address) throw new Error('不能撤销房主自己的授权。');
     const path = `/controller/network/${this.room.id}/member/${member}`;
-    if (authorized && Object.hasOwn(this.room.applications || {},member)) {
+    if (authorized && !Object.hasOwn(this.room.applications || {},member)) {
       try { await this.api('GET',path); }
       catch (error) {
         if (error.statusCode!==404) throw error;
-        throw new Error('ZeroTier 尚未识别此设备。识别后可在列表中批准。');
+        throw new Error('请先粘贴该设备发来的昵称申请，再核对设备 ID 并批准。');
       }
     }
     return this.api('POST',path,{authorized:!!authorized});

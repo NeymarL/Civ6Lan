@@ -69,6 +69,7 @@ async function run(){
   try{
     http.request=(options,callback)=>{
       assert.equal(options.hostname,'127.0.0.1');assert.equal(options.port,61109);
+      assert(options.agent instanceof http.Agent && options.agent!==http.globalAgent);
       const req=new EventEmitter();req.setTimeout=()=>{};req.end=()=>{
         const res=new EventEmitter();res.statusCode=200;callback(res);res.emit('data','{"online":true}');res.emit('end');
       };return req;

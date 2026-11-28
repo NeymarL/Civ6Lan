@@ -1,5 +1,5 @@
 const {serviceDirectory} = require('./service-config');
-const {elevatedWindowsCommand, restartService} = require('./restart-service');
+const {restartService} = require('./restart-service');
 
 const ADMIN_PERL = `on run argv
   set cmd to "/usr/bin/perl -e"
@@ -14,6 +14,11 @@ function relayState(status) {
     forced:status.config?.settings?.forceTcpRelay === true,
     active:status.tcpFallbackActive === true
   };
+}
+
+function isServiceReachable(status) {
+  const {forced,active}=relayState(status);
+  return active || (!forced && status.online===true);
 }
 
 // Only the fixed ZeroTier service directory and restart command are used.
@@ -60,60 +65,6 @@ unless (restart()) {
 }
 `;
 
-function windowsConfigScript(enabled) {
-  return `
-$ErrorActionPreference = 'Stop'
-$enabled = ${enabled ? '$true' : '$false'}
-try {
-  $null = Get-Service -Name ZeroTierOneService
-  $common = [Environment]::GetFolderPath([Environment+SpecialFolder]::CommonApplicationData)
-  $parent = Join-Path $common 'ZeroTier'
-  $directory = Join-Path $parent 'One'
-  foreach ($item in @($parent, $directory)) {
-    $info = Get-Item -LiteralPath $item -Force
-    if (!$info.PSIsContainer -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint)) { exit 1 }
-  }
-  $file = Join-Path $directory 'local.conf'
-  $existed = Test-Path -LiteralPath $file
-  $before = $null
-  $config = [PSCustomObject]@{}
-  if ($existed) {
-    $info = Get-Item -LiteralPath $file -Force
-    if ($info.PSIsContainer -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint)) { exit 1 }
-    $before = [IO.File]::ReadAllBytes($file)
-    $config = [IO.File]::ReadAllText($file) | ConvertFrom-Json
-  }
-  if ($config -isnot [PSCustomObject]) { exit 1 }
-  if (!$config.PSObject.Properties['settings']) {
-    $config | Add-Member -MemberType NoteProperty -Name settings -Value ([PSCustomObject]@{})
-  }
-  $settings = $config.settings
-  if ($settings -isnot [PSCustomObject]) { exit 1 }
-  if ($enabled -and $settings.PSObject.Properties['allowTcpFallbackRelay'] -and !$settings.allowTcpFallbackRelay) { exit 2 }
-  if (($settings.forceTcpRelay -eq $true) -eq $enabled) { exit 0 }
-  $settings | Add-Member -MemberType NoteProperty -Name forceTcpRelay -Value $enabled -Force
-  function Write-Config([byte[]]$content) {
-    $temp = Join-Path $directory ('.civ6-relay-' + [Guid]::NewGuid().ToString('N'))
-    $stream = [IO.File]::Open($temp, [IO.FileMode]::CreateNew)
-    try {
-      try { $stream.Write($content, 0, $content.Length) } finally { $stream.Dispose() }
-      if ([IO.File]::Exists($file)) { [IO.File]::Replace($temp, $file, [NullString]::Value) }
-      else { [IO.File]::Move($temp, $file) }
-    } finally { [IO.File]::Delete($temp) }
-  }
-  Write-Config ([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $config -Depth 100)))
-  try {
-    Restart-Service -Name ZeroTierOneService
-  } catch {
-    if ($existed) { Write-Config $before }
-    else { [IO.File]::Delete($file) }
-    Restart-Service -Name ZeroTierOneService -ErrorAction SilentlyContinue
-    exit 1
-  }
-} catch { exit 1 }
-exit 0`;
-}
-
 function relayCommand(enabled, platform = process.platform) {
   if (typeof enabled !== 'boolean') throw new Error('连接模式无效。');
   if (platform === 'darwin') {
@@ -122,7 +73,6 @@ function relayCommand(enabled, platform = process.platform) {
       args:['-e', ADMIN_PERL, '--', macConfigScript, serviceDirectory('darwin'), enabled ? '1' : '0']
     };
   }
-  if (platform === 'win32') return elevatedWindowsCommand(windowsConfigScript(enabled));
   throw new Error('当前系统不支持增强连接。');
 }
 
@@ -137,4 +87,4 @@ async function changeRelay(enabled, readStatus) {
   return state;
 }
 
-module.exports = {changeRelay, relayState, relayCommand};
+module.exports = {changeRelay, relayState, isServiceReachable, relayCommand};

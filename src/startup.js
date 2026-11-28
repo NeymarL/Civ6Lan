@@ -1,8 +1,8 @@
 const {ZEROTIER_VERSION} = require('./installer');
-const {relayState} = require('./enhanced-connection');
+const {isServiceReachable,relayState} = require('./enhanced-connection');
 
 function isConnected(status) {
-  return status.version===ZEROTIER_VERSION && (status.online===true || relayState(status).active);
+  return status.version===ZEROTIER_VERSION && isServiceReachable(status);
 }
 
 class Startup {
@@ -47,6 +47,7 @@ class Startup {
       return this.state;
     }
 
+    if (status && relayState(status).forced) return this.show('relay-disconnected','ZeroTier 服务已启动，TCP 中继仍在重连。可以导出诊断，查看掉线前后的状态。');
     if (status) return this.show('connecting','ZeroTier 已启动，正在等待上线。');
     if (!this.startedAt) {
       this.show('starting','正在启动 ZeroTier。若系统弹出管理员授权，请完成授权。');

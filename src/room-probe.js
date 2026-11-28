@@ -4,7 +4,7 @@ const path = require('node:path');
 
 const SAMPLES = 2;
 
-function echoMeasurement(output, target) {
+function echoMeasurement(output, target, includeSamples=false) {
   const times = [];
   for (const line of output.split(/\r?\n/)) {
     if (!/\bttl\s*=/i.test(line) || !line.includes(target)) continue;
@@ -14,7 +14,7 @@ function echoMeasurement(output, target) {
     times.push(match[1]==='<' ? value/2 : value);
   }
   const latency = times.length ? times.reduce((sum,value)=>sum+value,0)/times.length : null;
-  return {sent:SAMPLES,replies:times.length,latency};
+  return {sent:SAMPLES,replies:times.length,latency,...(includeSamples?{times}:{})};
 }
 
 function probeRoomPeer(source, target, platform = process.platform) {
@@ -37,7 +37,7 @@ function probeRoomPeer(source, target, platform = process.platform) {
         resolve(null);
         return;
       }
-      resolve(echoMeasurement(stdout,target));
+      resolve(echoMeasurement(stdout,target,true));
     });
   });
 }

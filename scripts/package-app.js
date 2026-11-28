@@ -82,7 +82,9 @@ async function buildPackage(mode, archOption) {
   await fs.mkdir(destination,{recursive:true});
   if (!(await fs.lstat(destination)).isDirectory()) throw new Error('Package output is not a directory.');
   const staging = await fs.mkdtemp(path.join(destination,'.package-'));
-  const config = {directories:{output:staging}};
+  const tools = await require('./prepare-overlay').prepare(platform==='mac' ? 'darwin' : 'win32',arch);
+  const config = {directories:{output:staging},extraResources:[{from:tools,to:'overlay-tools'}]};
+  if(platform==='mac') config.extraMetadata={discoveryHash:require('node:crypto').createHash('sha256').update(await fs.readFile(path.join(tools,'mac-discovery'))).digest('hex')};
   let unpacked;
   config.afterPack = ({appOutDir})=>{unpacked=appOutDir;};
   if (electronDist) config.electronDist=electronDist;

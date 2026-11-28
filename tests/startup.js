@@ -45,6 +45,9 @@ async function test() {
   const offline=fixture({status:{version:expected,online:false}});
   assert.equal((await offline.startup.check()).phase,'connecting');
   assert.deepEqual(offline.calls,[]);
+  const disconnectedRelay=fixture({status:{version:expected,online:true,tcpFallbackActive:false,config:{settings:{forceTcpRelay:true}}}});
+  assert.equal((await disconnectedRelay.startup.check()).phase,'relay-disconnected');
+  assert.deepEqual(disconnectedRelay.calls,[]);
 
   const reboot=fixture({version:expected});
   reboot.setInstallation({phase:'waiting',reboot:true});
