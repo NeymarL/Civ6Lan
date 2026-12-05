@@ -1,5 +1,6 @@
 const {isIPv4}=require('node:net');
 const {invite,subnet}=require('./room');
+const {readDiscovery,discoveryReport}=require('./discovery');
 
 class Controller {
   constructor({launch,readState,save,interfaces,policy}) {
@@ -35,6 +36,7 @@ class Controller {
   }
   async connect() {
     await this.stop();
+    this.discovery=null;
     this.reset('准备房间网络');this.note('准备房间网络');
     try {
       this.session=await this.launch(this.model.room,this.model.name);
@@ -67,9 +69,17 @@ class Controller {
     await this.tick({forceQuality:true});
     this.note('已手动刷新延迟');
   }
+  async refreshDiscovery() {
+    if(this.session?.snapshotPath) this.discovery=await readDiscovery(this.session,this.discovery);
+  }
+  async exportDiscovery() {
+    await this.refreshDiscovery();
+    return discoveryReport(this.discovery);
+  }
   async tick({forceQuality=false}={}) {
     const s=this.session, room=this.model.room;
     if(!s || !room)return;
+    await this.refreshDiscovery();
     if(s.ended){this.session=null;this.reset('组网进程已退出，可重新连接');this.note(this.state.phase);return;}
     let sample;
     try {sample=await this.readState(s);}

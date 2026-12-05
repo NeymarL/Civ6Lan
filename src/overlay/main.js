@@ -80,9 +80,9 @@ else app.whenReady().then(async()=>{
     },
     steam:()=>shell.openExternal('steam://rungameid/289070'),
     diagnostics:async()=>{
-      const coreDiagnostics=await readDiagnostics(controller.session);
+      const [coreDiagnostics,discovery]=await Promise.all([readDiagnostics(controller.session),controller.exportDiscovery()]);
       const result=await dialog.showSaveDialog(win,{defaultPath:'civ6-room-diagnostics.json',filters:[{name:'JSON',extensions:['json']}]});
-      if(!result.canceled) await fs.writeFile(result.filePath,JSON.stringify({time:new Date().toISOString(),platform:process.platform,appVersion:app.getVersion(),core:'2.6.4',state:controller.snapshot(),coreDiagnostics,history:controller.history},null,2));
+      if(!result.canceled) await fs.writeFile(result.filePath,JSON.stringify({time:new Date().toISOString(),platform:process.platform,appVersion:app.getVersion(),core:'2.6.4',state:controller.snapshot(),coreDiagnostics,discovery,history:controller.history},null,2));
     }
   };
   let busy=false;

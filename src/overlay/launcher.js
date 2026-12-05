@@ -29,12 +29,12 @@ function macSupervisor({source,hashes,marker,instance,prefix,rpc,configHash}) {
   lines.push('cp '+sh(path.join(marker,'room.toml'))+' room.toml','chmod 600 room.toml',
     'test "$(shasum -a 256 room.toml | cut -d\' \' -f1)" = '+sh(configHash),
     '/usr/bin/env -i PATH="$PATH" HOME=/var/root ./easytier-core -c room.toml --rpc-portal 127.0.0.1:'+rpc+' >/dev/null 2>&1 & core=$!',
-    '(umask 022; exec ./mac-discovery '+sh(prefix+'.0')+') >/dev/null 2>&1 & relay=$!',
+    '(umask 022; exec ./mac-discovery '+sh(prefix+'.0')+' '+process.getuid()+') >/dev/null 2>&1 & relay=$!',
     'while test -d '+sh(marker)+' && kill -0 '+process.pid+' 2>/dev/null; do kill -0 "$core" 2>/dev/null || exit 1; sleep 1; done');
   return lines.join('\n');
 }
 
-function windowsSupervisor({source,hashes,marker,instance,rpc,configHash}) {
+function windowsSupervisor({source,hashes,marker,instance,rpc,configHash,prefix,observerHash,readerSid}) {
   const lines=["$ErrorActionPreference='Stop'",
     "$dir=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "+ps('Civ6Room-'+instance),
     'if (!(Test-Path -LiteralPath '+ps(marker)+')) {exit}',
@@ -48,8 +48,21 @@ function windowsSupervisor({source,hashes,marker,instance,rpc,configHash}) {
   }
   lines.push("Get-ChildItem Env:ET_* | Remove-Item","$env:PATH=$env:SystemRoot+'\\System32;'+$env:SystemRoot",
     "$core=Start-Process (Join-Path $dir 'easytier-core.exe') -WorkingDirectory $dir -ArgumentList '-c','room.toml','--rpc-portal','127.0.0.1:"+rpc+"' -WindowStyle Hidden -PassThru",
+    ...(observerHash && readerSid ? [
+      // Only this user can read the observer snapshots. Elevated writes stay in Program Files.
+      'try {',
+      "$diag=New-Item -ItemType Directory -Path (Join-Path $dir 'diagnostics')",
+      '& "$env:SystemRoot\\System32\\icacls.exe" $diag.FullName /grant '+ps('*'+readerSid+':(OI)(CI)RX')+' | Out-Null',
+      "if ($LASTEXITCODE) {throw 'diagnostic ACL'}",
+      "$cs=Join-Path $dir 'windows-discovery.cs'",
+      'Copy-Item -LiteralPath '+ps(path.join(marker,'windows-discovery.cs'))+' -Destination $cs',
+      'if ((Get-FileHash -LiteralPath $cs -Algorithm SHA256).Hash -ne '+ps(observerHash)+") {throw 'diagnostic integrity'}",
+      "Add-Type -Path $cs -ReferencedAssemblies 'System.dll','System.Core.dll','System.Web.Extensions.dll'",
+      '$observer=[Civ6Discovery]::new('+ps(prefix+'.0')+',$diag.FullName)',
+      '} catch {if ($diag) { @{error=$_.Exception.Message} | ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $diag.FullName "discovery.json") }}'
+    ] : []),
     'while ((Test-Path -LiteralPath '+ps(marker)+') -and (Get-Process -Id '+process.pid+' -ErrorAction SilentlyContinue)) {if ($core.HasExited) {throw "core"}; Start-Sleep -Milliseconds 500}',
-    '} finally {if ($core -and !$core.HasExited) {$core.Kill(); $core.WaitForExit()}; Remove-Item -LiteralPath $dir -Force -Recurse}');
+    '} finally {if ($observer) {$observer.Stop()}; if ($core -and !$core.HasExited) {$core.Kill(); $core.WaitForExit()}; Remove-Item -LiteralPath $dir -Force -Recurse}');
   return lines.join('\n');
 }
 async function freePort() {
@@ -72,13 +85,22 @@ async function launch(source,room,name,macHash) {
   try {
     await fs.writeFile(path.join(marker,'room.toml'),content,{mode:0o600,flag:'wx'});
     const options={source,hashes,marker,instance,prefix,rpc,configHash:digest(content)};
+    if (!mac) {
+      const helper=await fs.readFile(path.join(__dirname,'windows-discovery.cs'));
+      await fs.writeFile(path.join(marker,'windows-discovery.cs'),helper,{flag:'wx'});
+      options.observerHash=digest(helper);
+      const identity=await run(path.win32.join(process.env.SystemRoot,'System32','whoami.exe'),['/user','/fo','csv','/nh'],{windowsHide:true}).catch(()=>null);
+      options.readerSid=identity?.stdout.match(/"((?:S-1-)[0-9-]+)"\s*$/i)?.[1];
+    }
     const apple='on run argv\n do shell script ("/bin/sh -c " & quoted form of item 1 of argv) with administrator privileges\nend run';
     const command=mac?'/usr/bin/osascript':powershell();
     const script=mac?macSupervisor(options):windowsSupervisor(options);
-    const args=mac?['-e',apple,'--',script]:['-NoProfile','-NonInteractive','-EncodedCommand',encoded(
-      "$ErrorActionPreference='Stop'; $p=Start-Process -FilePath "+ps(command)+" -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','"+encoded(script)+"'; exit $p.ExitCode")];
+    const args=mac?['-e',apple,'--',script]:['-NoProfile','-NonInteractive','-Command',
+      "$ErrorActionPreference='Stop'; $p=Start-Process -FilePath "+ps(command)+" -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','"+encoded(script)+"'; exit $p.ExitCode"];
     const child=spawn(command,args,{stdio:'ignore',windowsHide:true});
-    const session={rpc,instance,marker,source,ended:false};
+    const snapshotPath=mac ? path.join('/private/var/run','civ6-'+instance,'discovery.json')
+      : path.win32.join(process.env.ProgramFiles,'Civ6Room-'+instance,'diagnostics','discovery.json');
+    const session={rpc,instance,marker,source,snapshotPath,startedAtMs:Date.now(),ended:false};
     session.done=new Promise(resolve=>{
       let settled=false;
       const finish=async()=>{if(settled)return; settled=true;session.ended=true;await fs.rm(marker,{recursive:true,force:true}).catch(()=>{});resolve();};
